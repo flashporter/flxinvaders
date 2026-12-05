@@ -1,0 +1,17 @@
+# FlxInvaders smoke test: move and fire
+10 btn A down
+12 btn A up
+30 btn LEFT down
+40 btn A down
+42 btn A up
+70 btn A down
+72 btn A up
+90 btn LEFT up
+100 btn RIGHT down
+110 btn A down
+112 btn A up
+140 btn A down
+142 btn A up
+170 btn A down
+172 btn A up
+200 btn RIGHT up
