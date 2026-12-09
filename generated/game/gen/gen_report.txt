@@ -1,8 +1,8 @@
 as2c report
-classes written: 107
+classes written: 125
 parse errors: 0
 
-classes not linked (nothing the document classes reach names them; the Flash compiler leaves them out): 118
+classes not linked (nothing the document classes reach names them; the Flash compiler leaves them out): 144
   Accessibility
   AccessibilityProperties
   ApplicationDomain
@@ -18,11 +18,14 @@ classes not linked (nothing the document classes reach names them; the Flash com
   Capabilities
   CapsStyle
   ColorMatrixFilter
+  Context3DCompareMode
+  Context3DTextureFormat
   ContextMenu
   ContextMenuBuiltInItems
   ContextMenuEvent
   ContextMenuItem
   ConvolutionFilter
+  DatagramSocket
   DefinitionError
   DisplacementMapFilter
   DropShadowFilter
@@ -47,8 +50,10 @@ classes not linked (nothing the document classes reach names them; the Flash com
   FontStyle
   FontType
   FontWeight
+  GameInput
   GlowFilter
   GradientType
+  GraphicsTrianglePath
   HTTPStatusEvent
   IOError
   IllegalOperationError
@@ -65,6 +70,7 @@ classes not linked (nothing the document classes reach names them; the Flash com
   LocalConnection
   MemoryError
   MouseCursor
+  MouseCursorData
   Multitouch
   MultitouchInputMode
   NativeApplication
@@ -72,6 +78,7 @@ classes not linked (nothing the document classes reach names them; the Flash com
   NativeProcessExitEvent
   NativeProcessStartupInfo
   ObjectEncoding
+  Orientation3D
   PixelSnapping
   ProgressEvent
   QName
@@ -85,6 +92,7 @@ classes not linked (nothing the document classes reach names them; the Flash com
   ShaderJob
   ShaderParameter
   Shape
+  SimpleButton
   SpreadMethod
   StackOverflowError
   StageDisplayState
@@ -97,12 +105,12 @@ classes not linked (nothing the document classes reach names them; the Flash com
   SystemIdleMode
   TextBlock
   TextElement
-  TextEvent
   TextFieldAutoSize
   TextFormatAlign
   TextLine
   TouchEvent
   TransformGestureEvent
+  TriangleCulling
   URLLoader
   URLLoaderDataFormat
   URLRequestHeader
@@ -113,14 +121,32 @@ classes not linked (nothing the document classes reach names them; the Flash com
   VerifyError
   Video
   XMLNode
+  pkgfn_casi32
   pkgfn_clearInterval
   pkgfn_clearTimeout
   pkgfn_decodeURIComponent
+  pkgfn_domain
   pkgfn_encodeURIComponent
+  pkgfn_lf32
+  pkgfn_lf64
+  pkgfn_li16
+  pkgfn_li32
+  pkgfn_li8
+  pkgfn_mfence
   pkgfn_registerClassAlias
+  pkgfn_scratch
   pkgfn_sendToURL
   pkgfn_setInterval
   pkgfn_setTimeout
+  pkgfn_sf32
+  pkgfn_sf64
+  pkgfn_si16
+  pkgfn_si32
+  pkgfn_si8
+  pkgfn_sxi1
+  pkgfn_sxi16
+  pkgfn_sxi8
+  pkgvar__scratch
 
 class lookups by a name made at run time (a class only such a name reaches is not linked above, as the Flash compiler does; one the original SWF had: port.json "translated": {"keep": [names]}): 4
   FlxG.as:278: _game._requestedState = new (FlxU.getClass(FlxU.getClassName(_game._state,false)))();
@@ -136,5 +162,5 @@ untranslated places (AS2C_TODO): 0
 
 engine functions that are called but not declared in the engine headers: 0
 
-member names used on untyped values (dyn_get/dyn_set/dyn_call): 100
-  ALT ANY B BACKSLASH BACKSPACE CAPSLOCK COMMA CONTROL D DELETE DOWN EIGHT END ENTER ESCAPE F FIVE FOUR HOME INSERT L LBRACKET LEFT MINUS NINE NUMPADEIGHT NUMPADFIVE NUMPADFOUR NUMPADMINUS NUMPADNINE NUMPADONE NUMPADPERIOD NUMPADPLUS NUMPADSEVEN NUMPADSIX NUMPADSLASH NUMPADTHREE NUMPADTWO NUMPADZERO ONE PAGEDOWN PAGEUP PERIOD PLUS QUOTE R RBRACKET RIGHT SEMICOLON SEVEN SHIFT SIX SLASH SPACE T TAB THREE TWO UP ZERO alpha apply artist auto bitmapData cancel clear close code connect current enterFrame id3 init last left length log m mute name object render resize right save screen scroll solid songName sound split unload value volume w watch width x y
+member names used on untyped values (dyn_get/dyn_set/dyn_call): 110
+  A ALT ANY B BACKSLASH BACKSPACE CAPSLOCK COMMA CONTROL D DELETE DOWN EIGHT END ENTER ESCAPE F FIVE FOUR HOME INSERT L LBRACKET LEFT MINUS NINE NUMPADEIGHT NUMPADFIVE NUMPADFOUR NUMPADMINUS NUMPADNINE NUMPADONE NUMPADPERIOD NUMPADPLUS NUMPADSEVEN NUMPADSIX NUMPADSLASH NUMPADTHREE NUMPADTWO NUMPADZERO ONE PAGEDOWN PAGEUP PERIOD PLUS QUOTE R RBRACKET RIGHT SEMICOLON SEVEN SHIFT SIX SLASH SPACE T TAB THREE TWO UP Z ZERO alpha apply artist auto bitmapData cancel clear close code connect current enterFrame id3 index init input keyDown last left length log m mouseDown mouseMove mouseUp mute name object open render resize right round save screen scroll solid songName sound split unload value volume w watch width x y
