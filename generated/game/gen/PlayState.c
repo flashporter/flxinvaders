@@ -57,7 +57,7 @@ void PlayState_create(PlayState *self)
 	}
 	/* First we will instantiate the bullets you fire at your enemies. */
 	numPlayerBullets = 8;
-	AS3_STORE_WB(FlxGroup *, self->playerBullets, FlxGroup_new(numPlayerBullets));
+	AS3_STORE_FIELD(FlxGroup *, self, self->playerBullets, FlxGroup_new(numPlayerBullets));
 	/* Initializing the array is very important and easy to forget! */
 	for (i = 0; (int64_t)i < (int64_t)numPlayerBullets; i++) {
 		/* Create 8 bullets for the player to recycle */
@@ -75,12 +75,12 @@ void PlayState_create(PlayState *self)
 	/* is creating a big pile of bullets that we can recycle, because there are only */
 	/* ever like 10 bullets or something on screen at once anyways. */
 	/* Now that we have a list of bullets, we can initialize the player (and give them the bullets) */
-	AS3_STORE_WB(PlayerShip *, self->player, PlayerShip_new());
+	AS3_STORE_FIELD(PlayerShip *, self, self->player, PlayerShip_new());
 	FlxGroup_add((FlxGroup *)self, (FlxBasic *)self->player);
 	/* Adds the player to the state */
 	/* Then we kind of do the same thing for the enemy invaders; first we make their bullets. */
 	numAlienBullets = 32;
-	AS3_STORE_WB(FlxGroup *, self->alienBullets, FlxGroup_new(numAlienBullets));
+	AS3_STORE_FIELD(FlxGroup *, self, self->alienBullets, FlxGroup_new(numAlienBullets));
 	for (i = 0; (int64_t)i < (int64_t)numAlienBullets; i++) {
 		sprite = FlxSprite_new((-100), (-100), NULL);
 		FlxSprite_makeGraphic((FlxSprite *)sprite, 2, 8, 0xffffffffu, false, NULL);
@@ -91,7 +91,7 @@ void PlayState_create(PlayState *self)
 	/* ...then we go through and make the invaders.  This looks all mathy but it's not that bad! */
 	/* We're basically making 5 rows of 10 invaders, and each row is a different color. */
 	numAliens = 50;
-	AS3_STORE_WB(FlxGroup *, self->aliens, FlxGroup_new(numAliens));
+	AS3_STORE_FIELD(FlxGroup *, self, self->aliens, FlxGroup_new(numAliens));
 	colors = LIST(any_num(FlxG_BLUE), any_num((((int32_t)(FlxG_BLUE) | (int32_t)(FlxG_GREEN)))), any_num(FlxG_GREEN), any_num((((int32_t)(FlxG_GREEN) | (int32_t)(FlxG_RED)))), any_num(FlxG_RED));
 	for (i = 0; (int64_t)i < (int64_t)numAliens; i++) {
 		a = (_t1 = AS3_INT((8 + ((as3_mod(i, 10)) * 32))), _t2 = AS3_INT((24 + ((Number)(AS3_INT(((Number)i / 10))) * 32))), _t5 = AS3_UINT(any_to_num((_t3 = colors, _t4 = AS3_INT(((Number)i / 10)), List_get(_t3, _t4)))), Alien_new(_t1, _t2, _t5, self->alienBullets));
@@ -105,7 +105,7 @@ void PlayState_create(PlayState *self)
 	/* That way they look like they're getting chipped apart as they get shot. */
 	/* This also looks kind of crazy and mathy (it sort of is), but we're just */
 	/* telling the game where to put all the individual bits that make up each box. */
-	AS3_STORE_WB(FlxGroup *, self->shields, FlxGroup_new(0));
+	AS3_STORE_FIELD(FlxGroup *, self, self->shields, FlxGroup_new(0));
 	for (i = 0; i < 64; i++) {
 		sprite = (_t6 = ((32 + ((Number)80 * (AS3_INT(((Number)i / 16))))) + ((as3_mod(i, 4)) * 4)), FlxSprite_new(_t6, (_t7 = ((int64_t)FlxG_height - 32), (_t7 + (((Number)(AS3_INT(((Number)(as3_mod(i, 16)) / 4))) * 4)))), NULL));
 		/* The X position of this shield piece */
@@ -116,11 +116,11 @@ void PlayState_create(PlayState *self)
 	}
 	FlxGroup_add((FlxGroup *)self, (FlxBasic *)self->shields);
 	/* This "meta-group" stores the things the player bullets can shoot. */
-	AS3_STORE_WB(FlxGroup *, self->vsPlayerBullets, FlxGroup_new(0));
+	AS3_STORE_FIELD(FlxGroup *, self, self->vsPlayerBullets, FlxGroup_new(0));
 	FlxGroup_add((FlxGroup *)self->vsPlayerBullets, (FlxBasic *)self->shields);
 	FlxGroup_add((FlxGroup *)self->vsPlayerBullets, (FlxBasic *)self->aliens);
 	/* This "meta-group" stores the things the alien bullets can shoot. */
-	AS3_STORE_WB(FlxGroup *, self->vsAlienBullets, FlxGroup_new(0));
+	AS3_STORE_FIELD(FlxGroup *, self, self->vsAlienBullets, FlxGroup_new(0));
 	FlxGroup_add((FlxGroup *)self->vsAlienBullets, (FlxBasic *)self->shields);
 	FlxGroup_add((FlxGroup *)self->vsAlienBullets, (FlxBasic *)self->player);
 	/* Then we're going to add a text field to display the label we're storing in the scores array. */
