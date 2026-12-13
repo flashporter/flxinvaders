@@ -21,6 +21,7 @@ static const GameVT FlxInvaders_gvt = {
 	.DisplayObject_contentCacheKey = (void *)Sprite_contentCacheKey,
 	.DisplayObject_pixelContent = (void *)Sprite_pixelContent,
 	.DisplayObject_contentRecordable = (void *)Sprite_contentRecordable,
+	.DisplayObject_drawContent = (void *)Sprite_drawContent,
 	.EventDispatcher_holdsMethodsWeakly = (void *)EventDispatcher_holdsMethodsWeakly,
 	.IEventDispatcher_addEventListener = (void *)DisplayObject_addEventListener,
 	.IEventDispatcher_removeEventListener = (void *)DisplayObject_removeEventListener,
@@ -43,7 +44,6 @@ static const As3GcRef FlxInvaders_gcRefs[] = {
 	{(uint16_t)offsetof(FlxInvaders, accessibilityProperties), 1},
 	{(uint16_t)offsetof(FlxInvaders, scale9Grid), 0},
 	{(uint16_t)offsetof(FlxInvaders, _cacheBd), 0},
-	{(uint16_t)offsetof(FlxInvaders, _cacheM), 0},
 	{(uint16_t)offsetof(FlxInvaders, _ct), 0},
 	{(uint16_t)offsetof(FlxInvaders, focusRect), 1},
 	{(uint16_t)offsetof(FlxInvaders, contextMenu), 1},
@@ -67,7 +67,7 @@ const As3Class FlxInvaders_class = {
 	"FlxInvaders", &FlxGame_class, (void *(*)(void))FlxInvaders_new,
 	.gvt = &FlxInvaders_gvt,
 	.gcRefs = FlxInvaders_gcRefs,
-	.gcRefCount = 33,
+	.gcRefCount = 32,
 };
 
 FlxInvaders *FlxInvaders_new(void)
