@@ -14,6 +14,8 @@ static const GameVT FlxInvaders_gvt = {
 	.DisplayObject_set_width = (void *)DisplayObject_set_width,
 	.DisplayObject_get_height = (void *)DisplayObject_get_height,
 	.DisplayObject_set_height = (void *)DisplayObject_set_height,
+	.DisplayObject_contentHitTest = (void *)Sprite_contentHitTest,
+	.DisplayObject_hitTestLocal = (void *)DisplayObjectContainer_hitTestLocal,
 	.DisplayObject_hitTestPoint = (void *)DisplayObjectContainer_hitTestPoint,
 	.DisplayObject_renderTree = (void *)DisplayObjectContainer_renderTree,
 	.DisplayObject_contentCacheKey = (void *)Sprite_contentCacheKey,
@@ -26,16 +28,53 @@ static const GameVT FlxInvaders_gvt = {
 	.IEventDispatcher_hasEventListener = (void *)EventDispatcher_hasEventListener,
 	.IEventDispatcher_willTrigger = (void *)EventDispatcher_willTrigger,
 };
+static const As3GcRef FlxInvaders_gcRefs[] = {
+	{(uint16_t)offsetof(FlxInvaders, _listeners), 1},
+	{(uint16_t)offsetof(FlxInvaders, _dispatchTarget), 1},
+	{(uint16_t)offsetof(FlxInvaders, name), 0},
+	{(uint16_t)offsetof(FlxInvaders, _mask), 0},
+	{(uint16_t)offsetof(FlxInvaders, _maskOwner), 0},
+	{(uint16_t)offsetof(FlxInvaders, _parent), 0},
+	{(uint16_t)offsetof(FlxInvaders, loadedBy), 0},
+	{(uint16_t)offsetof(FlxInvaders, blendMode), 0},
+	{(uint16_t)offsetof(FlxInvaders, filters), 0},
+	{(uint16_t)offsetof(FlxInvaders, scrollRect), 0},
+	{(uint16_t)offsetof(FlxInvaders, opaqueBackground), 1},
+	{(uint16_t)offsetof(FlxInvaders, accessibilityProperties), 1},
+	{(uint16_t)offsetof(FlxInvaders, scale9Grid), 0},
+	{(uint16_t)offsetof(FlxInvaders, _cacheBd), 0},
+	{(uint16_t)offsetof(FlxInvaders, _cacheM), 0},
+	{(uint16_t)offsetof(FlxInvaders, _ct), 0},
+	{(uint16_t)offsetof(FlxInvaders, focusRect), 1},
+	{(uint16_t)offsetof(FlxInvaders, contextMenu), 1},
+	{(uint16_t)offsetof(FlxInvaders, _children), 0},
+	{(uint16_t)offsetof(FlxInvaders, hitArea), 0},
+	{(uint16_t)offsetof(FlxInvaders, soundTransform), 1},
+	{(uint16_t)offsetof(FlxInvaders, _graphics), 0},
+	{(uint16_t)offsetof(FlxInvaders, _state), 0},
+	{(uint16_t)offsetof(FlxInvaders, _mouse), 0},
+	{(uint16_t)offsetof(FlxInvaders, _iState), 0},
+	{(uint16_t)offsetof(FlxInvaders, _requestedState), 0},
+	{(uint16_t)offsetof(FlxInvaders, _focus), 0},
+	{(uint16_t)offsetof(FlxInvaders, _soundTray), 0},
+	{(uint16_t)offsetof(FlxInvaders, _soundTrayBars), 0},
+	{(uint16_t)offsetof(FlxInvaders, _debugger), 0},
+	{(uint16_t)offsetof(FlxInvaders, _replay), 0},
+	{(uint16_t)offsetof(FlxInvaders, _replayCancelKeys), 0},
+	{(uint16_t)offsetof(FlxInvaders, _replayCallback), 1},
+};
 const As3Class FlxInvaders_class = {
 	"FlxInvaders", &FlxGame_class, (void *(*)(void))FlxInvaders_new,
 	.gvt = &FlxInvaders_gvt,
+	.gcRefs = FlxInvaders_gcRefs,
+	.gcRefCount = 33,
 };
 
 FlxInvaders *FlxInvaders_new(void)
 {
 	if (!FlxInvaders_inited)
 		FlxInvaders_static_init();
-	FlxInvaders *self = as3_alloc_obj(sizeof *self);
+	FlxInvaders *self = as3_alloc_class_obj(sizeof *self);
 	self->klass = &FlxInvaders_class;
 	EventDispatcher_fields((EventDispatcher *)self);
 	DisplayObject_fields((DisplayObject *)self);

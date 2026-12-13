@@ -18,16 +18,45 @@ static const GameVT PlayerShip_gvt = {
 	.FlxSprite_set_color = (void *)FlxSprite_set_color,
 	.FlxSprite_calcFrame = (void *)FlxSprite_calcFrame,
 };
+static const As3GcRef PlayerShip_gcRefs[] = {
+	{(uint16_t)offsetof(PlayerShip, cameras), 0},
+	{(uint16_t)offsetof(PlayerShip, velocity), 0},
+	{(uint16_t)offsetof(PlayerShip, acceleration), 0},
+	{(uint16_t)offsetof(PlayerShip, drag), 0},
+	{(uint16_t)offsetof(PlayerShip, maxVelocity), 0},
+	{(uint16_t)offsetof(PlayerShip, scrollFactor), 0},
+	{(uint16_t)offsetof(PlayerShip, _point), 0},
+	{(uint16_t)offsetof(PlayerShip, _rect), 0},
+	{(uint16_t)offsetof(PlayerShip, last), 0},
+	{(uint16_t)offsetof(PlayerShip, path), 0},
+	{(uint16_t)offsetof(PlayerShip, origin), 0},
+	{(uint16_t)offsetof(PlayerShip, offset), 0},
+	{(uint16_t)offsetof(PlayerShip, scale), 0},
+	{(uint16_t)offsetof(PlayerShip, blend), 0},
+	{(uint16_t)offsetof(PlayerShip, framePixels), 0},
+	{(uint16_t)offsetof(PlayerShip, _animations), 0},
+	{(uint16_t)offsetof(PlayerShip, _curAnim), 0},
+	{(uint16_t)offsetof(PlayerShip, _callback), 1},
+	{(uint16_t)offsetof(PlayerShip, _pixels), 0},
+	{(uint16_t)offsetof(PlayerShip, _flashPoint), 0},
+	{(uint16_t)offsetof(PlayerShip, _flashRect), 0},
+	{(uint16_t)offsetof(PlayerShip, _flashRect2), 0},
+	{(uint16_t)offsetof(PlayerShip, _flashPointZero), 0},
+	{(uint16_t)offsetof(PlayerShip, _colorTransform), 0},
+	{(uint16_t)offsetof(PlayerShip, _matrix), 0},
+};
 const As3Class PlayerShip_class = {
 	"PlayerShip", &FlxSprite_class, (void *(*)(void))PlayerShip_new,
 	.gvt = &PlayerShip_gvt,
+	.gcRefs = PlayerShip_gcRefs,
+	.gcRefCount = 25,
 };
 
 PlayerShip *PlayerShip_new(void)
 {
 	if (!PlayerShip_inited)
 		PlayerShip_static_init();
-	PlayerShip *self = as3_alloc_obj(sizeof *self);
+	PlayerShip *self = as3_alloc_class_obj(sizeof *self);
 	self->klass = &PlayerShip_class;
 	self->x = NAN;
 	self->y = NAN;

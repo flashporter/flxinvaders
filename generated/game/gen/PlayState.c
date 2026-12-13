@@ -11,14 +11,28 @@ static const GameVT PlayState_gvt = {
 	.FlxBasic_kill = (void *)FlxGroup_kill,
 	.FlxState_create = (void *)PlayState_create,
 };
+static const As3GcRef PlayState_gcRefs[] = {
+	{(uint16_t)offsetof(PlayState, cameras), 0},
+	{(uint16_t)offsetof(PlayState, members), 0},
+	{(uint16_t)offsetof(PlayState, _sortIndex), 0},
+	{(uint16_t)offsetof(PlayState, player), 0},
+	{(uint16_t)offsetof(PlayState, playerBullets), 0},
+	{(uint16_t)offsetof(PlayState, aliens), 0},
+	{(uint16_t)offsetof(PlayState, alienBullets), 0},
+	{(uint16_t)offsetof(PlayState, shields), 0},
+	{(uint16_t)offsetof(PlayState, vsPlayerBullets), 0},
+	{(uint16_t)offsetof(PlayState, vsAlienBullets), 0},
+};
 const As3Class PlayState_class = {
 	"PlayState", &FlxState_class, (void *(*)(void))PlayState_new,
 	.gvt = &PlayState_gvt,
+	.gcRefs = PlayState_gcRefs,
+	.gcRefCount = 10,
 };
 
 PlayState *PlayState_new(void)
 {
-	PlayState *self = as3_alloc_obj(sizeof *self);
+	PlayState *self = as3_alloc_class_obj(sizeof *self);
 	self->klass = &PlayState_class;
 	self->length = NAN;
 	PlayState_ctor(self);

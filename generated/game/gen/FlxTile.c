@@ -14,16 +14,33 @@ static const GameVT FlxTile_gvt = {
 	.FlxObject_overlapsPoint = (void *)FlxObject_overlapsPoint,
 	.FlxObject_onScreen = (void *)FlxObject_onScreen,
 };
+static const As3GcRef FlxTile_gcRefs[] = {
+	{(uint16_t)offsetof(FlxTile, cameras), 0},
+	{(uint16_t)offsetof(FlxTile, velocity), 0},
+	{(uint16_t)offsetof(FlxTile, acceleration), 0},
+	{(uint16_t)offsetof(FlxTile, drag), 0},
+	{(uint16_t)offsetof(FlxTile, maxVelocity), 0},
+	{(uint16_t)offsetof(FlxTile, scrollFactor), 0},
+	{(uint16_t)offsetof(FlxTile, _point), 0},
+	{(uint16_t)offsetof(FlxTile, _rect), 0},
+	{(uint16_t)offsetof(FlxTile, last), 0},
+	{(uint16_t)offsetof(FlxTile, path), 0},
+	{(uint16_t)offsetof(FlxTile, callback), 1},
+	{(uint16_t)offsetof(FlxTile, filter), 0},
+	{(uint16_t)offsetof(FlxTile, tilemap), 0},
+};
 const As3Class FlxTile_class = {
 	"FlxTile", &FlxObject_class, NULL,
 	.gvt = &FlxTile_gvt,
+	.gcRefs = FlxTile_gcRefs,
+	.gcRefCount = 13,
 };
 
 FlxTile *FlxTile_new(FlxTilemap *Tilemap, uint32_t Index, Number Width, Number Height, bool Visible, uint32_t AllowCollisions)
 {
 	if (!FlxTile_inited)
 		FlxTile_static_init();
-	FlxTile *self = as3_alloc_obj(sizeof *self);
+	FlxTile *self = as3_alloc_class_obj(sizeof *self);
 	self->klass = &FlxTile_class;
 	self->x = NAN;
 	self->y = NAN;
