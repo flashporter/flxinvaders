@@ -44,6 +44,7 @@ static const As3GcRef FlxInvaders_gcRefs[] = {
 	{(uint16_t)offsetof(FlxInvaders, accessibilityProperties), 1},
 	{(uint16_t)offsetof(FlxInvaders, scale9Grid), 0},
 	{(uint16_t)offsetof(FlxInvaders, _clipBd), 0},
+	{(uint16_t)offsetof(FlxInvaders, _filterBd), 0},
 	{(uint16_t)offsetof(FlxInvaders, _cacheBd), 0},
 	{(uint16_t)offsetof(FlxInvaders, _ct), 0},
 	{(uint16_t)offsetof(FlxInvaders, focusRect), 1},
@@ -68,7 +69,7 @@ const As3Class FlxInvaders_class = {
 	"FlxInvaders", &FlxGame_class, (void *(*)(void))FlxInvaders_new,
 	.gvt = &FlxInvaders_gvt,
 	.gcRefs = FlxInvaders_gcRefs,
-	.gcRefCount = 33,
+	.gcRefCount = 34,
 };
 
 FlxInvaders *FlxInvaders_new(void)

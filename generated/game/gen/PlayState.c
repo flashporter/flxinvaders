@@ -66,7 +66,7 @@ void PlayState_create(PlayState *self)
 	AS3_SELF(self);
 	/* We're using the global scores array to store a basic, state-independent status string. */
 	/* If there is no status string (the scores array is empty) then make a new welcome message. */
-	if ((int64_t)(AS3_NN(As3List *, FlxG_scores)->length) <= (int64_t)0) {
+	if ((int64_t)(List_length(AS3_NN(As3List *, FlxG_scores))) <= (int64_t)0) {
 		List_set(FlxG_scores, 0, any_str("WELCOME TO FLX INVADERS"));
 	}
 	/* First we will instantiate the bullets you fire at your enemies. */
