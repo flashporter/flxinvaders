@@ -5,6 +5,7 @@ const As3Class GraphicsEndFill_class = {
 	"GraphicsEndFill", NULL, (void *(*)(void))GraphicsEndFill_new,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "flash.display::GraphicsEndFill",
 };
 
 GraphicsEndFill *GraphicsEndFill_new(void)

@@ -1,125 +1,173 @@
 as2c report
-classes written: 135
+classes written: 203
 parse errors: 0
 
-classes not linked (nothing the document classes reach names them; the Flash compiler leaves them out): 153
+classes not linked (nothing the document classes reach names them; the Flash compiler leaves them out): 226
   Accessibility
   AccessibilityProperties
-  ApplicationDomain
   AsyncErrorEvent
   AudioPlaybackMode
-  BevelFilter
+  Avm1Flash
   BitmapDataChannel
   BitmapFilterQuality
   BitmapFilterType
   BlendMode
-  BlurFilter
+  BreakOpportunity
+  CFFHinting
+  CSMSettings
   Capabilities
   CapsStyle
-  ColorMatrixFilter
-  Context3DCompareMode
-  Context3DTextureFormat
+  Clipboard
+  ClipboardFormats
+  Collator
+  CollatorMode
+  ContentElement
+  Context3DBufferUsage
+  Context3DClearMask
+  Context3DFillMode
+  Context3DRenderMode
   ContextMenu
   ContextMenuBuiltInItems
+  ContextMenuClipboardItems
   ContextMenuEvent
   ContextMenuItem
-  ConvolutionFilter
+  CurrencyFormatter
+  CurrencyParseResult
+  DataEvent
   DatagramSocket
+  DateTimeFormatter
+  DateTimeNameContext
+  DateTimeNameStyle
+  DateTimeStyle
   DefinitionError
+  DeleteObjectSample
+  DigitCase
+  DigitWidth
   DisplacementMapFilter
-  DropShadowFilter
+  EastAsianJustifier
   ElementFormat
-  Endian
   EvalError
   ExtensionContext
   ExternalInterface
   File
+  FileListEvent
   FileMode
+  FileReferenceList
   FileStream
   FlxButton
   FlxEmitter
   FlxParticle
   FlxTileblock
-  FocusEvent
   FontDescription
   FontLookup
+  FontMetrics
   FontPosture
   FontStyle
   FontType
   FontWeight
+  FullScreenEvent
   GameInput
-  GlowFilter
-  GradientBevelFilter
-  GradientGlowFilter
-  GradientType
+  GraphicElement
+  GroupElement
   HTTPStatusEvent
-  IllegalOperationError
-  InterpolationMethod
+  ISearchableText
+  ISimpleTextSelection
+  ImageDecodingPolicy
   InvalidSWFError
+  JPEGLoaderContext
   JSON
   JSONParser
   JointStyle
+  JustificationStyle
+  Kerning
+  KeyboardType
   KongregateOffline
   KongregateOfflinePart
+  LastOperationStatus
+  LigatureLevel
+  LineJustification
   LineScaleMode
   Loader
   LoaderContext
   LocalConnection
+  LocaleData
+  LocaleID
   MemoryError
-  MorphShape
+  Microphone
+  MicrophoneEnhancedMode
   MouseCursor
   MouseCursorData
   Multitouch
   MultitouchInputMode
+  NationalDigitsType
   NativeApplication
   NativeProcess
   NativeProcessExitEvent
   NativeProcessStartupInfo
+  NetConnection
+  NetStream
+  NewObjectSample
+  NumberFormatter
+  NumberParseResult
   ObjectEncoding
-  Orientation3D
   PixelSnapping
   PngDecoder
-  ProgressEvent
+  PrintJob
+  PrintJobOptions
+  PrintJobOrientation
   Proxy
   QName
+  RenderingMode
+  Responder
+  Sample
   ScriptTimeoutError
+  SecureSocket
   Security
   SecurityDomain
   SecurityError
   SecurityErrorEvent
+  SecurityPanel
   ShaderFilter
-  ShaderInput
   ShaderJob
-  ShaderParameter
-  Shape
-  SimpleButton
-  SpreadMethod
+  ShaderPrecision
+  Socket
+  SoundAsset
+  SoundCodec
+  SpaceJustifier
+  StackFrame
   StackOverflowError
   StageDisplayState
   StageOrientation
   StageOrientationEvent
   StageQuality
-  StaticText
-  StatusEvent
-  SwfCharacter
-  SwfChunk
-  SwfClip
+  StageVideoEvent
+  StringTools
   SwfHeader
-  SwfLive
-  SwfPlace
-  SwfShape
   SwfSound
-  SwfTimeline
+  SyncEvent
   SyntaxError
   SystemIdleMode
+  TabAlignment
+  TabStop
+  TextBaseline
   TextBlock
+  TextColorType
+  TextDisplayMode
   TextElement
   TextFieldAutoSize
   TextFormatAlign
+  TextJustifier
   TextLine
+  TextLineCreationResult
+  TextLineLetters
+  TextLineMirrorRegion
+  TextLineValidity
+  TextRenderer
+  TextRotation
   TouchEvent
   TransformGestureEvent
   TriangleCulling
+  TypographicCase
   URLLoader
   URLLoaderDataFormat
   URLRequestHeader
@@ -128,40 +176,67 @@ classes not linked (nothing the document classes reach names them; the Flash com
   URLVariables
   Utils3D
   VerifyError
-  Video
+  VideoEvent
+  VideoStatus
+  XMLDocument
   XMLNode
+  XMLNodeType
+  XMLSocket
   pkgfn_casi32
   pkgfn_clearInterval
+  pkgfn_clearSamples
   pkgfn_clearTimeout
   pkgfn_decodeURIComponent
-  pkgfn_domain
   pkgfn_encodeURIComponent
+  pkgfn_enterDebugger
+  pkgfn_fscommand
+  pkgfn_getClassByAlias
+  pkgfn_getGetterInvocationCount
+  pkgfn_getInvocationCount
+  pkgfn_getLexicalScopes
+  pkgfn_getMasterString
+  pkgfn_getMemberNames
+  pkgfn_getSampleCount
+  pkgfn_getSamples
+  pkgfn_getSavedThis
+  pkgfn_getSetterInvocationCount
+  pkgfn_getSize
+  pkgfn_isGetterSetter
   pkgfn_lf32
   pkgfn_lf64
   pkgfn_li16
   pkgfn_li32
   pkgfn_li8
   pkgfn_mfence
+  pkgfn_nameAt
+  pkgfn_nextIndex
+  pkgfn_pauseSampling
   pkgfn_registerClassAlias
-  pkgfn_scratch
+  pkgfn_sampleInternalAllocs
   pkgfn_sendToURL
   pkgfn_setInterval
+  pkgfn_setSamplerCallback
   pkgfn_setTimeout
   pkgfn_sf32
   pkgfn_sf64
   pkgfn_si16
   pkgfn_si32
   pkgfn_si8
+  pkgfn_startSampling
+  pkgfn_stopSampling
   pkgfn_sxi1
   pkgfn_sxi16
   pkgfn_sxi8
-  pkgvar__scratch
+  pkgfn_valueAt
+  pkgvar__lists
 
-class lookups by a name made at run time (a class only such a name reaches is not linked above, as the Flash compiler does; one the original SWF had: port.json "translated": {"keep": [names]}): 4
+class lookups by a name made at run time (a class only such a name reaches is not linked above, as the Flash compiler does; one the original SWF had: port.json "translated": {"keep": [names]}): 6
   FlxG.as:469: _game._requestedState = new (FlxU.getClass(FlxU.getClassName(_game._state,false)))();
   FlxU.as:467: static public function getClass(Name:String):Class
   FlxU.as:469: return getDefinitionByName(Name) as Class;
   FlxPreloader.as:154: var mainClass:Class = Class(getDefinitionByName(className));
+  ApplicationDomain.as:26: return getDefinitionByName(name);
+  ApplicationDomain.as:32: return getDefinitionByName(name) != null;
 
 classes that crashed the tool: 0
 
@@ -171,5 +246,24 @@ untranslated places (AS2C_TODO): 0
 
 engine functions that are called but not declared in the engine headers: 0
 
-member names used on untyped values (dyn_get/dyn_set/dyn_call): 118
-  A ALT ANY B BACKSLASH BACKSPACE CAPSLOCK COMMA CONTROL D DELETE DOWN EIGHT END ENTER ESCAPE F FIVE FOUR HOME INSERT L LBRACKET LEFT MINUS NINE NUMPADEIGHT NUMPADFIVE NUMPADFOUR NUMPADMINUS NUMPADNINE NUMPADONE NUMPADPERIOD NUMPADPLUS NUMPADSEVEN NUMPADSIX NUMPADSLASH NUMPADTHREE NUMPADTWO NUMPADZERO ONE PAGEDOWN PAGEUP PERIOD PLUS QUOTE R RBRACKET RIGHT SEMICOLON SEVEN SHIFT SIX SLASH SPACE T TAB THREE TWO UP UTC Z ZERO align alpha apply artist auto bitmapData cancel clear close code color connect current enterFrame font id3 indent index init input keyDown last leading left length log m mouseDown mouseMove mouseUp mute name object open render resize right round save screen scroll size solid songName sound split target unload value volume w watch width x y
+member names used on untyped values (dyn_get/dyn_set/dyn_call): 176
+  A ALPHANUMERIC_FULL ALPHANUMERIC_HALF ALT ANY B BACKSLASH BACKSPACE CAPSLOCK CHINESE COMMA CONTROL D DELETE DOWN EIGHT END ENTER ESCAPE F FIVE FOUR HOME INSERT JAPANESE_HIRAGANA JAPANESE_KATAKANA_FULL JAPANESE_KATAKANA_HALF KOREAN L LBRACKET LEFT MINUS NINE NUMPADEIGHT NUMPADFIVE NUMPADFOUR NUMPADMINUS NUMPADNINE NUMPADONE NUMPADPERIOD NUMPADPLUS NUMPADSEVEN NUMPADSIX NUMPADSLASH NUMPADTHREE NUMPADTWO NUMPADZERO ONE PAGEDOWN PAGEUP PERIOD PLUS QUOTE R RBRACKET RIGHT SEMICOLON SEVEN SHIFT SIX SLASH SPACE T TAB THREE TWO UNKNOWN UP UTC X Z ZERO a activate add align alpha apply artist auto b bitmapData bold bubbles c cancel cancelable clamp clear close code color connect constructor copy current cut d display end enterFrame erase error eventPhase face filter font fontFamily fontSize fontStyle fontWeight height id3 indent index init inner input interpolationMethod invert italic keep kerning keyDown last leading left length letterSpacing log m marginLeft marginRight mouseDown mouseMove mouseUp mute name nearest object one open picture progress push removed render repeat resize right round save screen scroll size solid songName sound split spreadMethod subtract target textAlign textDecoration textIndent type underline unload value volume w watch width x y z
+
+faults on the 3DS (faults.py): 0 will be wrong or slow, 11 to look at
+  SPEED
+     * script: about 79 thousand steps of the game's own code a frame
+     * new picture: org/flixel/FlxText.as:244  BitmapData, loops 1, ifs 4: a new picture each time: memory, an upload (and 1 more there)
+          ENTER_FRAME > FlxGame.draw > FlxGroup.draw > FlxSprite.draw > FlxText.calcFrame
+     * script of: org/flixel/system/FlxQuadTree.as:526  31% of them
+          ENTER_FRAME > PlayState.update > FlxG.overlap > FlxQuadTree.execute > FlxQuadTree.overlapNode
+     * script of: org/flixel/FlxTilemap.as:315  10% of them
+          ENTER_FRAME > FlxGame.draw > FlxGroup.draw > FlxTilemap.draw > FlxTilemap.drawTilemap
+     * drawn again: org/flixel/FlxText.as:279  draw, loops 1, ifs 4: an object with all its children drawn into a picture (TextField) (and 1 more there)
+          ENTER_FRAME > FlxGame.draw > FlxGroup.draw > FlxSprite.draw > FlxText.calcFrame
+  WAITING
+     * looks at its own address: org/flixel/system/FlxPreloader.as:103  url: a site lock? port.json "url" is NOT set
+  INPUT
+     * mouse: org/flixel/FlxGame.as:676  1 listeners for the wheel: it needs a button
+  TEXT
+     * small text: org/flixel/FlxGame.as:725  size 8 is 4.0 pixels on the upper screen (3 places)
+     * small text: org/flixel/system/FlxDebugger.as:85  size 12 is 6.0 pixels on the upper screen (2 places)

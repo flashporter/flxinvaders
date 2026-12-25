@@ -8,6 +8,7 @@ const As3Class FlxTimer_class = {
 	"FlxTimer", NULL, (void *(*)(void))FlxTimer_new,
 	.gcRefs = FlxTimer_gcRefs,
 	.gcRefCount = 1,
+	.qualified = "org.flixel::FlxTimer",
 };
 
 FlxTimer *FlxTimer_new(void)

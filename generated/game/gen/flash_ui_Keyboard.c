@@ -112,6 +112,7 @@ const As3Class flash_ui_Keyboard_class = {
 	"Keyboard", NULL, (void *(*)(void))flash_ui_Keyboard_new,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "flash.ui::Keyboard",
 };
 
 flash_ui_Keyboard *flash_ui_Keyboard_new(void)

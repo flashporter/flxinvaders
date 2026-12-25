@@ -5,6 +5,7 @@ const As3Class TextFieldBox_class = {
 	"TextFieldBox", NULL, (void *(*)(void))TextFieldBox_new,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "flash.text::TextFieldBox",
 };
 
 TextFieldBox *TextFieldBox_new(void)

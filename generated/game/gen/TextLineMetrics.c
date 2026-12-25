@@ -5,6 +5,7 @@ const As3Class TextLineMetrics_class = {
 	"TextLineMetrics", NULL, NULL,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "flash.text::TextLineMetrics",
 };
 
 TextLineMetrics *TextLineMetrics_new(Number x, Number width, Number height, Number ascent, Number descent, Number leading)

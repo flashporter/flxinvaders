@@ -52,6 +52,7 @@ const As3Class FlxSprite_class = {
 	.gvt = &FlxSprite_gvt,
 	.gcRefs = FlxSprite_gcRefs,
 	.gcRefCount = 25,
+	.qualified = "org.flixel::FlxSprite",
 };
 
 FlxSprite *FlxSprite_new(Number X, Number Y, const void *SimpleGraphic)
@@ -852,7 +853,7 @@ void FlxSprite_set_frame(FlxSprite *self, uint32_t Frame)
  *
  * @return	Whether the object is on screen or not.
  */
-bool FlxSprite_onScreen(FlxSprite *self, FlxCamera *Camera)
+bool FlxSprite_onScreen(FlxSprite *self, FlxCamera *Camera_)
 {
 	Number halfWidth = NAN;
 	Number halfHeight = NAN;
@@ -860,14 +861,14 @@ bool FlxSprite_onScreen(FlxSprite *self, FlxCamera *Camera)
 	Number absScaleY = NAN;
 	Number radius = NAN;
 	AS3_SELF(self);
-	if (Camera == NULL) {
-		Camera = FlxG_camera;
+	if (Camera_ == NULL) {
+		Camera_ = FlxG_camera;
 	}
-	FlxObject_getScreenXY((FlxObject *)self, self->_point, Camera);
+	FlxObject_getScreenXY((FlxObject *)self, self->_point, Camera_);
 	AS3_NN(FlxPoint *, self->_point)->x = (AS3_NN(FlxPoint *, self->_point)->x - AS3_NN(FlxPoint *, self->offset)->x);
 	AS3_NN(FlxPoint *, self->_point)->y = (AS3_NN(FlxPoint *, self->_point)->y - AS3_NN(FlxPoint *, self->offset)->y);
 	if ((((((self->angle == 0)) || ((self->_bakedRotation > 0)))) && ((AS3_NN(FlxPoint *, self->scale)->x == 1))) && ((AS3_NN(FlxPoint *, self->scale)->y == 1))) {
-		return (((((((AS3_NN(FlxPoint *, self->_point)->x + self->frameWidth) > 0)) && ((AS3_NN(FlxPoint *, self->_point)->x < AS3_NN(FlxCamera *, Camera)->width))) && (((AS3_NN(FlxPoint *, self->_point)->y + self->frameHeight) > 0))) && ((AS3_NN(FlxPoint *, self->_point)->y < AS3_NN(FlxCamera *, Camera)->height))));
+		return (((((((AS3_NN(FlxPoint *, self->_point)->x + self->frameWidth) > 0)) && ((AS3_NN(FlxPoint *, self->_point)->x < AS3_NN(FlxCamera *, Camera_)->width))) && (((AS3_NN(FlxPoint *, self->_point)->y + self->frameHeight) > 0))) && ((AS3_NN(FlxPoint *, self->_point)->y < AS3_NN(FlxCamera *, Camera_)->height))));
 	}
 	halfWidth = ((Number)self->frameWidth / 2);
 	halfHeight = ((Number)self->frameHeight / 2);
@@ -876,7 +877,7 @@ bool FlxSprite_onScreen(FlxSprite *self, FlxCamera *Camera)
 	radius = (Math_sqrt(((halfWidth * halfWidth) + (halfHeight * halfHeight))) * ((((absScaleX >= absScaleY)) ? absScaleX : absScaleY)));
 	AS3_NN(FlxPoint *, self->_point)->x += halfWidth;
 	AS3_NN(FlxPoint *, self->_point)->y += halfHeight;
-	return (((((((AS3_NN(FlxPoint *, self->_point)->x + radius) > 0)) && (((AS3_NN(FlxPoint *, self->_point)->x - radius) < AS3_NN(FlxCamera *, Camera)->width))) && (((AS3_NN(FlxPoint *, self->_point)->y + radius) > 0))) && (((AS3_NN(FlxPoint *, self->_point)->y - radius) < AS3_NN(FlxCamera *, Camera)->height))));
+	return (((((((AS3_NN(FlxPoint *, self->_point)->x + radius) > 0)) && (((AS3_NN(FlxPoint *, self->_point)->x - radius) < AS3_NN(FlxCamera *, Camera_)->width))) && (((AS3_NN(FlxPoint *, self->_point)->y + radius) > 0))) && (((AS3_NN(FlxPoint *, self->_point)->y - radius) < AS3_NN(FlxCamera *, Camera_)->height))));
 	return false;
 }
 
@@ -890,18 +891,18 @@ bool FlxSprite_onScreen(FlxSprite *self, FlxCamera *Camera)
  *
  * @return	Whether or not the point overlaps this object.
  */
-bool FlxSprite_pixelsOverlapPoint(FlxSprite *self, FlxPoint *Point, uint32_t Mask, FlxCamera *Camera)
+bool FlxSprite_pixelsOverlapPoint(FlxSprite *self, FlxPoint *Point_, uint32_t Mask, FlxCamera *Camera_)
 {
 	AS3_SELF(self);
-	if (Camera == NULL) {
-		Camera = FlxG_camera;
+	if (Camera_ == NULL) {
+		Camera_ = FlxG_camera;
 	}
-	FlxObject_getScreenXY((FlxObject *)self, self->_point, Camera);
+	FlxObject_getScreenXY((FlxObject *)self, self->_point, Camera_);
 	AS3_NN(FlxPoint *, self->_point)->x = (AS3_NN(FlxPoint *, self->_point)->x - AS3_NN(FlxPoint *, self->offset)->x);
 	AS3_NN(FlxPoint *, self->_point)->y = (AS3_NN(FlxPoint *, self->_point)->y - AS3_NN(FlxPoint *, self->offset)->y);
-	self->_flashPoint->x = (((AS3_NN(FlxPoint *, Point)->x - AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera)->scroll)->x)) - AS3_NN(FlxPoint *, self->_point)->x);
-	self->_flashPoint->y = (((AS3_NN(FlxPoint *, Point)->y - AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera)->scroll)->y)) - AS3_NN(FlxPoint *, self->_point)->y);
-	return BitmapData_hitTest((BitmapData *)self->framePixels, (*self->_flashPointZero), Mask, (*self->_flashPoint));
+	self->_flashPoint->x = (((AS3_NN(FlxPoint *, Point_)->x - AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera_)->scroll)->x)) - AS3_NN(FlxPoint *, self->_point)->x);
+	self->_flashPoint->y = (((AS3_NN(FlxPoint *, Point_)->y - AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera_)->scroll)->y)) - AS3_NN(FlxPoint *, self->_point)->y);
+	return BitmapData_hitTest((BitmapData *)self->framePixels, (*self->_flashPointZero), Mask, any_point(self->_flashPoint), (Point){0}, 0);
 	return false;
 }
 

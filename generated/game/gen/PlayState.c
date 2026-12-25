@@ -106,9 +106,9 @@ void PlayState_create(PlayState *self)
 	/* We're basically making 5 rows of 10 invaders, and each row is a different color. */
 	numAliens = 50;
 	AS3_STORE_FIELD(FlxGroup *, self, self->aliens, FlxGroup_new(numAliens));
-	colors = LIST(any_num(FlxG_BLUE), any_num((((int32_t)(FlxG_BLUE) | (int32_t)(FlxG_GREEN)))), any_num(FlxG_GREEN), any_num((((int32_t)(FlxG_GREEN) | (int32_t)(FlxG_RED)))), any_num(FlxG_RED));
+	colors = LIST_NUMS((Number)(FlxG_BLUE), (((int32_t)(FlxG_BLUE) | (int32_t)(FlxG_GREEN))), (Number)(FlxG_GREEN), (((int32_t)(FlxG_GREEN) | (int32_t)(FlxG_RED))), (Number)(FlxG_RED));
 	for (i = 0; (int64_t)i < (int64_t)numAliens; i++) {
-		a = (_t1 = AS3_INT((8 + ((as3_mod(i, 10)) * 32))), _t2 = AS3_INT((24 + ((Number)(AS3_INT(((Number)i / 10))) * 32))), _t5 = AS3_UINT(any_to_num((_t3 = colors, _t4 = AS3_INT(((Number)i / 10)), List_get(_t3, _t4)))), Alien_new(_t1, _t2, _t5, self->alienBullets));
+		a = (_t1 = AS3_INT((8 + ((as3_mod(i, 10)) * 32))), _t2 = AS3_INT((24 + ((Number)(AS3_INT(((Number)i / 10))) * 32))), _t5 = AS3_UINT((_t3 = colors, _t4 = AS3_INT(((Number)i / 10)), List_getNum(_t3, _t4))), Alien_new(_t1, _t2, _t5, self->alienBullets));
 		/* The X position of the alien */
 		/* The Y position of the alien */
 		FlxGroup_add((FlxGroup *)self->aliens, (FlxBasic *)a);

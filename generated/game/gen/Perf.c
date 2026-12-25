@@ -3,27 +3,39 @@
 
 static const GameVT Perf_gvt = {
 	.DisplayObject_contentRect = (void *)Sprite_contentRect,
-	.DisplayObject_contentBox = (void *)DisplayObject_contentBox,
+	.DisplayObject_contentBox = (void *)Sprite_contentBox,
+	.DisplayObject_solidRect = (void *)Sprite_solidRect,
 	.DisplayObject_renderContent = (void *)Sprite_renderContent,
+	.DisplayObject_sigOf = (void *)Sprite_sigOf,
 	.FlxWindow_destroy = (void *)Perf_destroy,
 	.FlxWindow_updateSize = (void *)FlxWindow_updateSize,
-	.DisplayObject_sigOf = (void *)Sprite_sigOf,
+	.DisplayObject_dropPictures = (void *)DisplayObject_dropPictures,
 	.EventDispatcher_addEventListener = (void *)DisplayObject_addEventListener,
 	.EventDispatcher_removeEventListener = (void *)DisplayObject_removeEventListener,
+	.DisplayObject_renderLayered = (void *)DisplayObjectContainer_renderLayered,
 	.EventDispatcher_eventParent = (void *)DisplayObject_eventParent,
 	.DisplayObject_addBounds = (void *)DisplayObjectContainer_addBounds,
+	.DisplayObject_addPoints = (void *)DisplayObjectContainer_addPoints,
 	.DisplayObject_get_width = (void *)DisplayObject_get_width,
 	.DisplayObject_set_width = (void *)DisplayObject_set_width,
 	.DisplayObject_get_height = (void *)DisplayObject_get_height,
 	.DisplayObject_set_height = (void *)DisplayObject_set_height,
 	.DisplayObject_contentHitTest = (void *)Sprite_contentHitTest,
 	.DisplayObject_hitTestLocal = (void *)DisplayObjectContainer_hitTestLocal,
-	.DisplayObject_hitTestPoint = (void *)DisplayObjectContainer_hitTestPoint,
+	.DisplayObject_hitTestPoint = (void *)DisplayObject_hitTestPoint,
+	.DisplayObject_underChildren = (void *)DisplayObjectContainer_underChildren,
+	.DisplayObject_mouseHitTest = (void *)DisplayObject_mouseHitTest,
+	.DisplayObject_staticText = (void *)DisplayObject_staticText,
 	.DisplayObject_renderTree = (void *)DisplayObjectContainer_renderTree,
 	.DisplayObject_contentCacheKey = (void *)Sprite_contentCacheKey,
 	.DisplayObject_pixelContent = (void *)Sprite_pixelContent,
 	.DisplayObject_contentRecordable = (void *)Sprite_contentRecordable,
+	.DisplayObject_contentDrawn = (void *)Sprite_contentDrawn,
+	.DisplayObject_contentPolygons = (void *)Sprite_contentPolygons,
 	.DisplayObject_drawContent = (void *)Sprite_drawContent,
+	.DisplayObject_filterReach = (void *)DisplayObjectContainer_filterReach,
+	.InteractiveObject_tabByItself = (void *)Sprite_tabByItself,
+	.EventDispatcher_dispatchEvent = (void *)EventDispatcher_dispatchEvent,
 	.EventDispatcher_holdsMethodsWeakly = (void *)EventDispatcher_holdsMethodsWeakly,
 	.IEventDispatcher_addEventListener = (void *)DisplayObject_addEventListener,
 	.IEventDispatcher_removeEventListener = (void *)DisplayObject_removeEventListener,
@@ -40,21 +52,29 @@ static const As3GcRef Perf_gcRefs[] = {
 	{(uint16_t)offsetof(Perf, _parent), 0},
 	{(uint16_t)offsetof(Perf, loadedBy), 0},
 	{(uint16_t)offsetof(Perf, blendMode), 0},
-	{(uint16_t)offsetof(Perf, filters), 0},
+	{(uint16_t)offsetof(Perf, ownFilters), 0},
 	{(uint16_t)offsetof(Perf, scrollRect), 0},
 	{(uint16_t)offsetof(Perf, opaqueBackground), 1},
 	{(uint16_t)offsetof(Perf, accessibilityProperties), 1},
 	{(uint16_t)offsetof(Perf, scale9Grid), 0},
 	{(uint16_t)offsetof(Perf, _clipBd), 0},
 	{(uint16_t)offsetof(Perf, _filterBd), 0},
+	{(uint16_t)offsetof(Perf, _filterSrcBd), 0},
+	{(uint16_t)offsetof(Perf, _filterLocBd), 0},
 	{(uint16_t)offsetof(Perf, _cacheBd), 0},
 	{(uint16_t)offsetof(Perf, _ct), 0},
+	{(uint16_t)offsetof(Perf, _hitBox), 0},
+	{(uint16_t)offsetof(Perf, holder), 0},
 	{(uint16_t)offsetof(Perf, focusRect), 1},
 	{(uint16_t)offsetof(Perf, contextMenu), 1},
+	{(uint16_t)offsetof(Perf, accessibilityImplementation), 0},
 	{(uint16_t)offsetof(Perf, _children), 0},
+	{(uint16_t)offsetof(Perf, _outline), 0},
+	{(uint16_t)offsetof(Perf, _still), 0},
 	{(uint16_t)offsetof(Perf, hitArea), 0},
-	{(uint16_t)offsetof(Perf, soundTransform), 1},
+	{(uint16_t)offsetof(Perf, _soundTransform), 0},
 	{(uint16_t)offsetof(Perf, _graphics), 0},
+	{(uint16_t)offsetof(Perf, _dropTarget), 0},
 	{(uint16_t)offsetof(Perf, minSize), 0},
 	{(uint16_t)offsetof(Perf, maxSize), 0},
 	{(uint16_t)offsetof(Perf, _bounds), 0},
@@ -75,7 +95,8 @@ const As3Class Perf_class = {
 	"Perf", &FlxWindow_class, NULL,
 	.gvt = &Perf_gvt,
 	.gcRefs = Perf_gcRefs,
-	.gcRefCount = 38,
+	.gcRefCount = 46,
+	.qualified = "org.flixel.system.debug::Perf",
 };
 
 Perf *Perf_new(const char *Title, Number Width, Number Height, bool Resizable, Rectangle *Bounds, uint32_t BGColor, uint32_t TopColor)
@@ -114,8 +135,8 @@ void Perf_ctor(Perf *self, const char *Title, Number Width, Number Height, bool 
 	self->_updateTimer = 0;
 	AS3_STORE_FIELD(TextField *, self, self->_text, TextField_new());
 	V_DisplayObject_set_width(self->_text, (Number)(self->_width));
-	AS3_NN(TextField *, self->_text)->x = 2;
-	AS3_NN(TextField *, self->_text)->y = 15;
+	as3_shown_num(&AS3_NN(TextField *, self->_text)->x, offsetof(TextField, x), 2);
+	as3_shown_num(&AS3_NN(TextField *, self->_text)->y, offsetof(TextField, y), 15);
 	TextField_set_multiline(self->_text, true);
 	TextField_set_wordWrap(self->_text, true);
 	AS3_NN(TextField *, self->_text)->selectable = true;

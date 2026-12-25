@@ -3,12 +3,13 @@
 
 static const As3GcRef RegExpParser_gcRefs[] = {
 	{(uint16_t)offsetof(RegExpParser, tree), 0},
+	{(uint16_t)offsetof(RegExpParser, names), 0},
 	{(uint16_t)offsetof(RegExpParser, _pattern), 0},
 };
 const As3Class RegExpParser_class = {
 	"RegExpParser", NULL, NULL,
 	.gcRefs = RegExpParser_gcRefs,
-	.gcRefCount = 2,
+	.gcRefCount = 3,
 };
 
 RegExpParser *RegExpParser_new(const char *pattern, bool extended)
@@ -24,6 +25,10 @@ void RegExpParser_ctor(RegExpParser *self, const char *pattern, bool extended)
 {
 	AS3_STORE_FIELD(const char *, self, self->_pattern, (extended ? RegExpParser_stripExtended(pattern) : pattern));
 	AS3_STORE_FIELD(As3List *, self, self->tree, RegExpParser_parseAlternatives((RegExpParser *)self));
+	if (!(RegExpParser_atEnd((RegExpParser *)self))) {
+		self->broken = true;
+	}
+	/* a ) that closes nothing */
 }
 
 /* x: white space and # comments outside classes are not part of the pattern */
@@ -116,6 +121,7 @@ As3List *RegExpParser_parseQuantifier(RegExpParser *self, As3List *atom)
 	const char *body = NULL;
 	As3List *parts = NULL;
 	bool greedy = false;
+	Number _t1;
 	AS3_SELF(self);
 	if (RegExpParser_atEnd((RegExpParser *)self)) {
 		return atom;
@@ -140,8 +146,11 @@ As3List *RegExpParser_parseQuantifier(RegExpParser *self, As3List *atom)
 		body = ((close > 0) ? as3_str_substring(AS3_NN(const char *, self->_pattern), (Number)(((int64_t)self->_p + 1)), close) : "");
 		if ((close > 0) && RegExpParser_isCount(body)) {
 			parts = as3_str_split(AS3_NN(const char *, body), ",", 0x7fffffff);
-			min = AS3_INT(any_to_num(List_get(parts, 0)));
-			max = (((int64_t)(List_length(AS3_NN(As3List *, parts))) == (int64_t)1) ? min : ((as3_streq(any_to_str(List_get(parts, 1)), "") ? (-1) : AS3_INT(any_to_num(List_get(parts, 1))))));
+			if ((List_getNum(parts, 0) > 65535) || (((((int64_t)(List_length(AS3_NN(As3List *, parts))) > (int64_t)1) && !as3_streq(any_to_str(List_get(parts, 1)), "")) && (((List_getNum(parts, 1) > 65535) || (_t1 = List_getNum(parts, 1), (_t1 < List_getNum(parts, 0)))))))) {
+				self->broken = true;
+			}
+			min = AS3_INT(List_getNum(parts, 0));
+			max = (((int64_t)(List_length(AS3_NN(As3List *, parts))) == (int64_t)1) ? min : ((as3_streq(any_to_str(List_get(parts, 1)), "") ? (-1) : AS3_INT(List_getNum(parts, 1)))));
 			self->_p = (int32_t)(uint32_t)(((int64_t)close + 1));
 		}
 	}
@@ -152,7 +161,11 @@ As3List *RegExpParser_parseQuantifier(RegExpParser *self, As3List *atom)
 	if (!(RegExpParser_atEnd((RegExpParser *)self)) && as3_streq(RegExpParser_peek((RegExpParser *)self), "?")) {
 		greedy = false;
 		self->_p++;
+	} else if (!(RegExpParser_atEnd((RegExpParser *)self)) && as3_streq(RegExpParser_peek((RegExpParser *)self), "+")) {
+		self->_p++;
+		return LIST(any_num(9), any_obj(LIST(any_obj(LIST(any_obj(LIST(any_num(10), any_obj(atom), any_num(min), any_num(max), any_bool(true))))))), any_num((-1)), any_num(5));
 	}
+	/* a++: takes all, gives nothing back */
 	return LIST(any_num(10), any_obj(atom), any_num(min), any_num(max), any_bool(greedy));
 	return NULL;
 }
@@ -189,18 +202,21 @@ As3List *RegExpParser_parseAtom(RegExpParser *self)
 	const char *c = NULL;
 	int32_t look = 0;
 	int32_t capture = 0;
+	int32_t stop = 0;
+	int32_t lt = 0;
 	int32_t gt = 0;
+	const char *name = NULL;
 	As3List *alts = NULL;
 	AS3_SELF(self);
 	c = as3_str_charAt(AS3_NN(const char *, self->_pattern), self->_p++);
 	if (as3_streq(c, ".")) {
-		return LIST(any_num(2));
+		return LIST_NUMS(2);
 	}
 	if (as3_streq(c, "^")) {
-		return LIST(any_num(4));
+		return LIST_NUMS(4);
 	}
 	if (as3_streq(c, "$")) {
-		return LIST(any_num(5));
+		return LIST_NUMS(5);
 	}
 	if (as3_streq(c, "[")) {
 		return RegExpParser_parseClass((RegExpParser *)self);
@@ -216,26 +232,121 @@ As3List *RegExpParser_parseAtom(RegExpParser *self)
 		} else if (as3_streq(as3_str_substr(AS3_NN(const char *, self->_pattern), self->_p, 2), "?!")) {
 			self->_p += 2;
 			look = 2;
-		} else if (as3_streq(as3_str_substr(AS3_NN(const char *, self->_pattern), self->_p, 2), "?P") || as3_streq(as3_str_substr(AS3_NN(const char *, self->_pattern), self->_p, 2), "?<")) {
+		} else if (as3_streq(as3_str_substr(AS3_NN(const char *, self->_pattern), self->_p, 3), "?<=")) {
+			self->_p += 3;
+			look = 3;
+		} else if (as3_streq(as3_str_substr(AS3_NN(const char *, self->_pattern), self->_p, 3), "?<!")) {
+			self->_p += 3;
+			look = 4;
+		} else if (as3_streq(as3_str_substr(AS3_NN(const char *, self->_pattern), self->_p, 2), "?>")) {
+			self->_p += 2;
+			look = 5;
+		} else if (as3_streq(as3_str_substr(AS3_NN(const char *, self->_pattern), self->_p, 2), "?#")) {
+			/* a comment */
+			stop = as3_str_indexOf(AS3_NN(const char *, self->_pattern), ")", self->_p);
+			if (stop < 0) {
+				self->broken = true;
+			}
+			self->_p = AS3_INT(((stop < 0) ? as3_strlen(AS3_NN(const char *, self->_pattern)) : (Number)(((int64_t)stop + 1))));
+			return NULL;
+		} else if (as3_streq(as3_str_substr(AS3_NN(const char *, self->_pattern), self->_p, 3), "?P<") || as3_streq(as3_str_substr(AS3_NN(const char *, self->_pattern), self->_p, 2), "?<")) {
 			/* named group: (?P<name>...) / (?<name>...) */
+			lt = as3_str_indexOf(AS3_NN(const char *, self->_pattern), "<", self->_p);
 			gt = as3_str_indexOf(AS3_NN(const char *, self->_pattern), ">", self->_p);
-			/* no ">": the pattern is broken; go to its end (with -1 the position went back to 0 */
-			/* and the whole parse began again for ever) */
+			/* no ">": go to the end (with -1 the position went back to 0 and the whole parse began again for ever) */
+			name = ((gt >= 0) ? as3_str_substring(AS3_NN(const char *, self->_pattern), (Number)(((int64_t)lt + 1)), gt) : "");
+			if (!(RegExpParser_isName(name))) {
+				self->broken = true;
+			}
 			self->_p = AS3_INT(((gt >= 0) ? (Number)(((int64_t)gt + 1)) : as3_strlen(AS3_NN(const char *, self->_pattern))));
 			capture = ++self->groups;
+			List_pushAll(AS3_NN(As3List *, self->names), 2, (Any[]){any_str(name), any_num(capture)});
 		} else {
+			if (as3_streq(RegExpParser_peek((RegExpParser *)self), "?")) {
+				self->broken = true;
+			}
+			/* (?i) and the like: not read */
 			capture = ++self->groups;
 		}
 		alts = RegExpParser_parseAlternatives((RegExpParser *)self);
 		if ((!(RegExpParser_atEnd((RegExpParser *)self)) && as3_streq(RegExpParser_peek((RegExpParser *)self), ")"))) {
 			self->_p++;
+		} else {
+			self->broken = true;
 		}
 		return LIST(any_num(9), any_obj(alts), any_num(capture), any_num(look));
 	}
+	if ((as3_streq(c, "*") || as3_streq(c, "+")) || as3_streq(c, "?")) {
+		self->broken = true;
+	}
+	/* nothing to repeat */
 	if (as3_streq(c, "\\")) {
 		return RegExpParser_parseEscape((RegExpParser *)self, false);
 	}
-	return LIST(any_num(1), any_num(as3_str_charCodeAt(AS3_NN(const char *, c), 0)));
+	return LIST_NUMS(1, as3_str_charCodeAt(AS3_NN(const char *, c), 0));
+	return NULL;
+}
+
+bool RegExpParser_isName(const char *s)
+{
+	int32_t i = 0;
+	const char *c = NULL;
+	for (i = 0; i < as3_strlen(AS3_NN(const char *, s)); i++) {
+		c = as3_str_charAt(AS3_NN(const char *, s), i);
+		if (!(((((((as3_str_compare(c, "a") >= 0) && (as3_str_compare(c, "z") <= 0))) || (((as3_str_compare(c, "A") >= 0) && (as3_str_compare(c, "Z") <= 0)))) || as3_streq(c, "_")) || ((((i > 0) && (as3_str_compare(c, "0") >= 0)) && (as3_str_compare(c, "9") <= 0)))))) {
+			return false;
+		}
+	}
+	return (as3_strlen(AS3_NN(const char *, s)) > 0);
+	return false;
+}
+
+/* the ranges of [:alpha:] and the others inside a class (PCRE's, for ASCII), null for an unknown name */
+As3List *RegExpParser_posixClass(const char *name)
+{
+	if (as3_streq(name, "alnum")) {
+		return LIST_NUMS(48, 57, 65, 90, 97, 122);
+	}
+	if (as3_streq(name, "alpha")) {
+		return LIST_NUMS(65, 90, 97, 122);
+	}
+	if (as3_streq(name, "digit")) {
+		return LIST_NUMS(48, 57);
+	}
+	if (as3_streq(name, "lower")) {
+		return LIST_NUMS(97, 122);
+	}
+	if (as3_streq(name, "upper")) {
+		return LIST_NUMS(65, 90);
+	}
+	if (as3_streq(name, "punct")) {
+		return LIST_NUMS(33, 47, 58, 64, 91, 96, 123, 126);
+	}
+	if (as3_streq(name, "space")) {
+		return LIST_NUMS(9, 13, 32, 32);
+	}
+	if (as3_streq(name, "blank")) {
+		return LIST_NUMS(9, 9, 32, 32);
+	}
+	if (as3_streq(name, "xdigit")) {
+		return LIST_NUMS(48, 57, 65, 70, 97, 102);
+	}
+	if (as3_streq(name, "word")) {
+		return LIST_NUMS(48, 57, 65, 90, 95, 95, 97, 122);
+	}
+	if (as3_streq(name, "cntrl")) {
+		return LIST_NUMS(0, 31, 127, 127);
+	}
+	if (as3_streq(name, "print")) {
+		return LIST_NUMS(32, 126);
+	}
+	if (as3_streq(name, "graph")) {
+		return LIST_NUMS(33, 126);
+	}
+	if (as3_streq(name, "ascii")) {
+		return LIST_NUMS(0, 127);
+	}
+	return NULL;
 	return NULL;
 }
 
@@ -244,15 +355,15 @@ As3List *RegExpParser_classEscape(RegExpParser *self, const char *e)
 	AS3_SELF(self);
 	/* ranges [lo, hi, lo, hi...] for \d \w \s */
 	if (as3_streq(e, "d")) {
-		return LIST(any_num(48), any_num(57));
+		return LIST_NUMS(48, 57);
 	}
 	if (as3_streq(e, "w")) {
-		return LIST(any_num(48), any_num(57), any_num(65), any_num(90), any_num(95), any_num(95), any_num(97), any_num(122));
+		return LIST_NUMS(48, 57, 65, 90, 95, 95, 97, 122);
 	}
 	/* \s: ECMA-262 (3rd ed.) WhiteSpace + LineTerminator: TAB VT FF SP NBSP BOM, */
 	/* every other Unicode space separator (<USP>, e.g. U+2003) and the line ends */
 	if (as3_streq(e, "s")) {
-		return LIST(any_num(9), any_num(13), any_num(32), any_num(32), any_num(160), any_num(160), any_num(0x1680), any_num(0x1680), any_num(0x2000), any_num(0x200A), any_num(0x2028), any_num(0x2029), any_num(0x202F), any_num(0x202F), any_num(0x205F), any_num(0x205F), any_num(0x3000), any_num(0x3000), any_num(0xFEFF), any_num(0xFEFF));
+		return LIST_NUMS(9, 13, 32, 32, 160, 160, 0x1680, 0x1680, 0x2000, 0x200A, 0x2028, 0x2029, 0x202F, 0x202F, 0x205F, 0x205F, 0x3000, 0x3000, 0xFEFF, 0xFEFF);
 	}
 	return NULL;
 	return NULL;
@@ -310,6 +421,11 @@ As3List *RegExpParser_parseEscape(RegExpParser *self, bool inClass)
 	const char *n = NULL;
 	Any _t1;
 	AS3_SELF(self);
+	if (RegExpParser_atEnd((RegExpParser *)self)) {
+		self->broken = true;
+		/* a \ with nothing after it */
+		return LIST_NUMS(1, 92);
+	}
 	e = as3_str_charAt(AS3_NN(const char *, self->_pattern), self->_p++);
 	if (as3_streq(e, "c")) {
 		/* \cA: the control character (ECMA-262 CharacterEscape: ControlLetter) */
@@ -318,16 +434,16 @@ As3List *RegExpParser_parseEscape(RegExpParser *self, bool inClass)
 			up = as3_str_toUpperCase(AS3_NN(const char *, nc));
 			if ((as3_str_compare(up, "A") >= 0) && (as3_str_compare(up, "Z") <= 0)) {
 				self->_p++;
-				return LIST(any_num(1), any_num(as3_mod(as3_str_charCodeAt(AS3_NN(const char *, up), 0), 32)));
+				return LIST_NUMS(1, as3_mod(as3_str_charCodeAt(AS3_NN(const char *, up), 0), 32));
 			}
 			if (inClass && (((((as3_str_compare(nc, "0") >= 0) && (as3_str_compare(nc, "9") <= 0))) || as3_streq(nc, "_")))) {
 				self->_p++;
-				return LIST(any_num(1), any_num((AS3_INT(as3_str_charCodeAt(AS3_NN(const char *, nc), 0)) & 31)));
+				return LIST_NUMS(1, (AS3_INT(as3_str_charCodeAt(AS3_NN(const char *, nc), 0)) & 31));
 			}
 		}
 		/* not a control escape: the backslash and the c are two literal characters (Ruffle/Flash) */
 		self->_p--;
-		return LIST(any_num(1), any_num(92));
+		return LIST_NUMS(1, 92);
 	}
 	if (as3_streq(e, "0")) {
 		/* \0 and up to two more octal digits (ES3 legacy DecimalEscape): \012 is the line feed */
@@ -335,7 +451,7 @@ As3List *RegExpParser_parseEscape(RegExpParser *self, bool inClass)
 		while ((((as3_strlen(AS3_NN(const char *, oct)) < 3) && !(RegExpParser_atEnd((RegExpParser *)self))) && (as3_str_compare(RegExpParser_peek((RegExpParser *)self), "0") >= 0)) && (as3_str_compare(RegExpParser_peek((RegExpParser *)self), "7") <= 0)) {
 			oct = AS3_CAT(oct, as3_str_charAt(AS3_NN(const char *, self->_pattern), self->_p++));
 		}
-		return LIST(any_num(1), any_num(parseIntRadix(oct, 8)));
+		return LIST_NUMS(1, parseIntRadix(oct, 8));
 	}
 	if (as3_streq(e, "x") || as3_streq(e, "u")) {
 		/* \xHH / \uHHHH; an incomplete one is an identity escape: x / u, then the text as it is */
@@ -349,9 +465,9 @@ As3List *RegExpParser_parseEscape(RegExpParser *self, bool inClass)
 		}
 		if (isHex) {
 			self->_p += need;
-			return LIST(any_num(1), any_num(parseIntRadix(hx, 16)));
+			return LIST_NUMS(1, parseIntRadix(hx, 16));
 		}
-		return LIST(any_num(1), any_num(as3_str_charCodeAt(AS3_NN(const char *, e), 0)));
+		return LIST_NUMS(1, as3_str_charCodeAt(AS3_NN(const char *, e), 0));
 	}
 	r = RegExpParser_classEscape((RegExpParser *)self, as3_str_toLowerCase(AS3_NN(const char *, e)));
 	if (r != NULL) {
@@ -359,21 +475,21 @@ As3List *RegExpParser_parseEscape(RegExpParser *self, bool inClass)
 	}
 	/* \b is the backspace character inside a class, a word boundary outside (ECMA-262 15.10.2.19) */
 	if (as3_streq(e, "b")) {
-		return (inClass ? LIST(any_num(1), any_num(8)) : LIST(any_num(6)));
+		return (inClass ? LIST_NUMS(1, 8) : LIST_NUMS(6));
 	}
 	if (!inClass) {
 		if (as3_streq(e, "B")) {
-			return LIST(any_num(7));
+			return LIST_NUMS(7);
 		}
 		if ((as3_str_compare(e, "1") >= 0) && (as3_str_compare(e, "9") <= 0)) {
 			n = e;
 			while (((!(RegExpParser_atEnd((RegExpParser *)self)) && (as3_str_compare(RegExpParser_peek((RegExpParser *)self), "0") >= 0)) && (as3_str_compare(RegExpParser_peek((RegExpParser *)self), "9") <= 0)) && (AS3_INT(as3_str_num(AS3_CAT(n, RegExpParser_peek((RegExpParser *)self)))) <= self->groups)) {
 				n = AS3_CAT(n, as3_str_charAt(AS3_NN(const char *, self->_pattern), self->_p++));
 			}
-			return LIST(any_num(8), any_num(AS3_INT(as3_str_num(n))));
+			return LIST_NUMS(8, AS3_INT(as3_str_num(n)));
 		}
 	}
-	return LIST(any_num(1), any_num(RegExpParser_escapeCode((RegExpParser *)self, e)));
+	return LIST_NUMS(1, RegExpParser_escapeCode((RegExpParser *)self, e));
 	return NULL;
 }
 
@@ -383,9 +499,14 @@ As3List *RegExpParser_parseClass(RegExpParser *self)
 	As3List *ranges = NULL;
 	int32_t lo = 0;
 	const char *c = NULL;
+	int32_t close = 0;
+	bool not = false;
+	const char *posix = NULL;
+	As3List *known = NULL;
 	As3List *e = NULL;
 	int32_t hi = 0;
 	const char *c2 = NULL;
+	As3List *h = NULL;
 	AS3_SELF(self);
 	negate = false;
 	if (as3_streq(RegExpParser_peek((RegExpParser *)self), "^")) {
@@ -397,6 +518,22 @@ As3List *RegExpParser_parseClass(RegExpParser *self)
 	/* the first ] closes it too (it was read as a member: /[]/ matched a ]) */
 	while (!(RegExpParser_atEnd((RegExpParser *)self)) && !as3_streq(RegExpParser_peek((RegExpParser *)self), "]")) {
 		c = as3_str_charAt(AS3_NN(const char *, self->_pattern), self->_p++);
+		if (as3_streq(c, "[") && as3_streq(RegExpParser_peek((RegExpParser *)self), ":")) {
+			/* [:alpha:] */
+			close = as3_str_indexOf(AS3_NN(const char *, self->_pattern), ":]", (Number)(((int64_t)self->_p + 1)));
+			not = as3_streq(as3_str_charAt(AS3_NN(const char *, self->_pattern), (Number)(((int64_t)self->_p + 1))), "^");
+			posix = ((close > 0) ? as3_str_substring(AS3_NN(const char *, self->_pattern), (Number)(((int64_t)self->_p + ((not ? 2 : 1)))), close) : "");
+			if (RegExpParser_isName(posix)) {
+				known = RegExpParser_posixClass(posix);
+				if (known == NULL) {
+					self->broken = true;
+				} else {
+					ranges = List_concat(AS3_NN(As3List *, ranges), any_obj((not ? RegExpParser_complement(known) : known)));
+				}
+				self->_p = (int32_t)(uint32_t)(((int64_t)close + 2));
+				continue;
+			}
+		}
 		if (as3_streq(c, "\\")) {
 			e = RegExpParser_parseEscape((RegExpParser *)self, true);
 			if (any_eq(List_get(e, 0), any_num(3))) {
@@ -408,7 +545,7 @@ As3List *RegExpParser_parseClass(RegExpParser *self)
 				}
 				continue;
 			}
-			lo = AS3_INT(any_to_num(List_get(e, 1)));
+			lo = AS3_INT(List_getNum(e, 1));
 		} else {
 			lo = AS3_INT(as3_str_charCodeAt(AS3_NN(const char *, c), 0));
 		}
@@ -416,10 +553,28 @@ As3List *RegExpParser_parseClass(RegExpParser *self)
 		if ((as3_streq(RegExpParser_peek((RegExpParser *)self), "-") && !as3_streq(as3_str_charAt(AS3_NN(const char *, self->_pattern), (Number)(((int64_t)self->_p + 1))), "]")) && (((int64_t)self->_p + 1) < as3_strlen(AS3_NN(const char *, self->_pattern)))) {
 			self->_p++;
 			c2 = as3_str_charAt(AS3_NN(const char *, self->_pattern), self->_p++);
-			hi = AS3_INT(any_to_num((as3_streq(c2, "\\") ? List_get(RegExpParser_parseEscape((RegExpParser *)self, true), 1) : any_num(as3_str_charCodeAt(AS3_NN(const char *, c2), 0)))));
+			if (as3_streq(c2, "\\")) {
+				h = RegExpParser_parseEscape((RegExpParser *)self, true);
+				if (any_eq(List_get(h, 0), any_num(3))) {
+					/* [a-\d]: the a, the - and the digits */
+					List_pushAll(AS3_NN(As3List *, ranges), 4, (Any[]){any_num(lo), any_num(lo), any_num(45), any_num(45)});
+					ranges = List_concat(AS3_NN(As3List *, ranges), (any_to_bool(List_get(h, 2)) ? any_obj(RegExpParser_complement(((As3List *)List_getObj(h, 1)))) : List_get(h, 1)));
+					continue;
+				}
+				hi = AS3_INT(List_getNum(h, 1));
+			} else {
+				hi = AS3_INT(as3_str_charCodeAt(AS3_NN(const char *, c2), 0));
+			}
+			if (hi < lo) {
+				self->broken = true;
+			}
 		}
 		List_pushAll(AS3_NN(As3List *, ranges), 2, (Any[]){any_num(lo), any_num(hi)});
 	}
+	if (RegExpParser_atEnd((RegExpParser *)self)) {
+		self->broken = true;
+	}
+	/* no ] */
 	self->_p++;
 	/* ] */
 	return LIST(any_num(3), any_obj(ranges), any_bool(negate));
@@ -454,6 +609,8 @@ As3List *RegExpParser_complement(As3List *r)
 void RegExpParser_fields(RegExpParser *self)
 {
 	self->groups = 0;
+	AS3_STORE_FIELD(As3List *, self, self->names, List_new());
+	self->broken = false;
 	self->_p = 0;
 }
 

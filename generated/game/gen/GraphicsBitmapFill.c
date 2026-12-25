@@ -9,6 +9,7 @@ const As3Class GraphicsBitmapFill_class = {
 	"GraphicsBitmapFill", NULL, NULL,
 	.gcRefs = GraphicsBitmapFill_gcRefs,
 	.gcRefCount = 2,
+	.qualified = "flash.display::GraphicsBitmapFill",
 };
 
 GraphicsBitmapFill *GraphicsBitmapFill_new(BitmapData *bitmapData, Matrix *matrix, bool repeat, bool smooth)

@@ -10,6 +10,7 @@ const As3Class StageScaleMode_class = {
 	"StageScaleMode", NULL, (void *(*)(void))StageScaleMode_new,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "flash.display::StageScaleMode",
 };
 
 StageScaleMode *StageScaleMode_new(void)

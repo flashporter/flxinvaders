@@ -21,6 +21,7 @@ const As3Class FlxBasic_class = {
 	.gvt = &FlxBasic_gvt,
 	.gcRefs = FlxBasic_gcRefs,
 	.gcRefCount = 1,
+	.qualified = "org.flixel::FlxBasic",
 };
 
 FlxBasic *FlxBasic_new(void)
@@ -112,7 +113,7 @@ void FlxBasic_draw(FlxBasic *self)
  *
  * @param	Camera	Which camera to draw the debug visuals to.
  */
-void FlxBasic_drawDebug(FlxBasic *self, FlxCamera *Camera)
+void FlxBasic_drawDebug(FlxBasic *self, FlxCamera *Camera_)
 {
 	AS3_SELF(self);
 }

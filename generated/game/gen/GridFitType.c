@@ -9,6 +9,7 @@ const As3Class GridFitType_class = {
 	"GridFitType", NULL, (void *(*)(void))GridFitType_new,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "flash.text::GridFitType",
 };
 
 GridFitType *GridFitType_new(void)

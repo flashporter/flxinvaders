@@ -99,7 +99,7 @@ void Alien_ctor(Alien *self, int32_t X, int32_t Y, uint32_t Color, FlxGroup *Bul
 	/* We want to play them in the order 1, 2, 3, 1 (but of course this stuff is 0-index). */
 	/* To avoid a weird, annoying appearance the framerate is randomized a little bit */
 	/* to a value between 6 and 10 (6+4) frames per second. */
-	_t1 = LIST(any_num(0), any_num(1), any_num(0), any_num(2)), FlxSprite_addAnimation((FlxSprite *)self, "Default", _t1, (6 + (FlxG_random() * 4)), true);
+	_t1 = LIST_NUMS(0, 1, 0, 2), FlxSprite_addAnimation((FlxSprite *)self, "Default", _t1, (6 + (FlxG_random() * 4)), true);
 	/* Now that the animation is set up, it's very easy to play it back! */
 	FlxSprite_play((FlxSprite *)self, "Default", false);
 	/* Everybody move to the right! */

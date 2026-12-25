@@ -5,6 +5,7 @@ const As3Class FlxPoint_class = {
 	"FlxPoint", NULL, NULL,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "org.flixel::FlxPoint",
 };
 
 FlxPoint *FlxPoint_new(Number X, Number Y)
@@ -51,11 +52,11 @@ FlxPoint *FlxPoint_make(FlxPoint *self, Number X, Number Y)
  *
  * @return	A reference to itself.
  */
-FlxPoint *FlxPoint_copyFrom(FlxPoint *self, FlxPoint *Point)
+FlxPoint *FlxPoint_copyFrom(FlxPoint *self, FlxPoint *Point_)
 {
 	AS3_SELF(self);
-	self->x = AS3_NN(FlxPoint *, Point)->x;
-	self->y = AS3_NN(FlxPoint *, Point)->y;
+	self->x = AS3_NN(FlxPoint *, Point_)->x;
+	self->y = AS3_NN(FlxPoint *, Point_)->y;
 	return self;
 	return NULL;
 }
@@ -67,12 +68,12 @@ FlxPoint *FlxPoint_copyFrom(FlxPoint *self, FlxPoint *Point)
  *
  * @return	A reference to the altered point parameter.
  */
-FlxPoint *FlxPoint_copyTo(FlxPoint *self, FlxPoint *Point)
+FlxPoint *FlxPoint_copyTo(FlxPoint *self, FlxPoint *Point_)
 {
 	AS3_SELF(self);
-	AS3_NN(FlxPoint *, Point)->x = self->x;
-	AS3_NN(FlxPoint *, Point)->y = self->y;
-	return Point;
+	AS3_NN(FlxPoint *, Point_)->x = self->x;
+	AS3_NN(FlxPoint *, Point_)->y = self->y;
+	return Point_;
 	return NULL;
 }
 

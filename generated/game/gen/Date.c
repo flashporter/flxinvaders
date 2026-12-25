@@ -16,7 +16,7 @@ const As3Class Date_class = {
 	.gcRefCount = 1,
 };
 
-Date *Date_new(Any yearOrTimevalue, Number month, Number date, Number hour, Number minute, Number second, Number millisecond)
+Date *Date_new(Any yearOrTimevalue, Any month, Number date, Number hour, Number minute, Number second, Number millisecond)
 {
 	if (!Date_inited)
 		Date_static_init();
@@ -27,16 +27,21 @@ Date *Date_new(Any yearOrTimevalue, Number month, Number date, Number hour, Numb
 	return self;
 }
 
-void Date_ctor(Date *self, Any yearOrTimevalue, Number month, Number date, Number hour, Number minute, Number second, Number millisecond)
+void Date_ctor(Date *self, Any yearOrTimevalue, Any month, Number date, Number hour, Number minute, Number second, Number millisecond)
 {
 	Number y = NAN;
 	Number _t1;
 	Number _t2;
-	/* (by isNaN(month): reading arguments.length here exposed an as3_argc */
-	/* quirk in a compound expression - see audit/reports/DATE_AUDIT_2026-12-08.md) */
-	if (any_is_null(yearOrTimevalue) && isnan((Number)month)) {
+	Number _t3;
+	Number _t4;
+	/* a month left out is undefined, so a month given as NaN (new Date(2020, NaN, 1)) makes an invalid */
+	/* date, and new Date(null) is the time 0, as in Flash (ECMA-262 15.9.3); both were taken for the */
+	/* arguments left out: the time 2020 and now (DATE_AUDIT D-01, D-02). ADAPTATION: new Date(undefined) */
+	/* is still now (Flash: an invalid date). (By the values: reading arguments.length here exposed an */
+	/* as3_argc quirk in a compound expression.) */
+	if (any_strict_eq(yearOrTimevalue, ANY_UNDEF) && any_strict_eq(month, ANY_UNDEF)) {
 		self->_t = NativeClock_now();
-	} else if (isnan((Number)month)) {
+	} else if (any_strict_eq(month, ANY_UNDEF)) {
 		if (any_is_str(yearOrTimevalue)) {
 			self->_t = Date_parse(any_String(yearOrTimevalue));
 		} else {
@@ -47,7 +52,7 @@ void Date_ctor(Date *self, Any yearOrTimevalue, Number month, Number date, Numbe
 		if (((y >= 0) && (y <= 99)) && (_t1 = y, (_t1 == as3_floor(y)))) {
 			y += 1900;
 		}
-		self->_t = Date_timeClip((_t2 = Date_makeDay(y, month, date), Date_makeDate(_t2, Date_makeTime(hour, minute, second, millisecond))));
+		self->_t = Date_timeClip((_t4 = (_t2 = y, _t3 = any_to_num(month), Date_makeDay(_t2, _t3, date)), Date_makeDate(_t4, Date_makeTime(hour, minute, second, millisecond))));
 	}
 }
 
@@ -125,7 +130,7 @@ Number Date_dayWithinYear(Number t)
 int32_t Date_monthStart(int32_t m, bool leap)
 {
 	As3List *starts = NULL;
-	starts = LIST(any_num(0), any_num(31), any_num(59), any_num(90), any_num(120), any_num(151), any_num(181), any_num(212), any_num(243), any_num(273), any_num(304), any_num(334), any_num(365));
+	starts = LIST_NUMS(0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334, 365);
 	return AS3_INT(any_to_num(any_add(List_get(starts, m), any_num((((leap && (m >= 2)) ? 1 : 0))))));
 	return 0;
 }
@@ -317,12 +322,12 @@ Number Date_parse(const char *s)
 			timePart = ((zoneAt >= 0) ? as3_str_substring(AS3_NN(const char *, rest), 0, zoneAt) : rest);
 			if ((zoneAt >= 0) && !as3_streq(as3_str_charAt(AS3_NN(const char *, rest), zoneAt), "Z")) {
 				zp = as3_split_nums(any_str(as3_str_substring(AS3_NN(const char *, rest), (Number)(((int64_t)zoneAt + 1)), 0x7fffffff)), ":", &Date_class);
-				zone = (_t2 = ((_t1 = (any_to_num(List_get(zp, 0)) * 60), (_t1 + ((((int64_t)(List_length(AS3_NN(As3List *, zp))) > (int64_t)1) ? any_to_num(List_get(zp, 1)) : 0))))), (_t2 * ((as3_streq(as3_str_charAt(AS3_NN(const char *, rest), zoneAt), "-") ? (-1) : 1))));
+				zone = (_t2 = ((_t1 = (List_getNum(zp, 0) * 60), (_t1 + ((((int64_t)(List_length(AS3_NN(As3List *, zp))) > (int64_t)1) ? List_getNum(zp, 1) : 0))))), (_t2 * ((as3_streq(as3_str_charAt(AS3_NN(const char *, rest), zoneAt), "-") ? (-1) : 1))));
 			}
 			tp = as3_split_nums(any_str(timePart), ":", &Date_class);
-			hh = any_to_num(List_get(tp, 0));
-			mm = (((int64_t)(List_length(AS3_NN(As3List *, tp))) > (int64_t)1) ? any_to_num(List_get(tp, 1)) : 0);
-			ss = (((int64_t)(List_length(AS3_NN(As3List *, tp))) > (int64_t)2) ? any_to_num(List_get(tp, 2)) : 0);
+			hh = List_getNum(tp, 0);
+			mm = (((int64_t)(List_length(AS3_NN(As3List *, tp))) > (int64_t)1) ? List_getNum(tp, 1) : 0);
+			ss = (((int64_t)(List_length(AS3_NN(As3List *, tp))) > (int64_t)2) ? List_getNum(tp, 2) : 0);
 			ms = Math_round((((_t3 = ss, (_t3 - as3_floor(ss)))) * 1000));
 			ss = as3_floor(ss);
 		}
@@ -352,7 +357,7 @@ Number Date_parse(const char *s)
 			p = as3_str_split(AS3_NN(const char *, w), "/", 0x7fffffff);
 			allNumbers = true;
 			for (j = 0; (int64_t)j < (int64_t)(List_length(AS3_NN(As3List *, p))); j++) {
-				if (any_eq(dyn_get_site(&_dx1, &Date_class, List_get(p, j), "length"), any_num(0)) || isnan((Number)(any_to_num(List_get(p, j))))) {
+				if (any_eq(dyn_get_site(&_dx1, &Date_class, List_get(p, j), "length"), any_num(0)) || isnan((Number)(List_getNum(p, j)))) {
 					allNumbers = false;
 				}
 			}
@@ -366,14 +371,14 @@ Number Date_parse(const char *s)
 			if ((((int64_t)(List_length(AS3_NN(As3List *, p))) != (int64_t)3) || !(isnan((Number)y))) || !(isnan((Number)d))) {
 				return NAN;
 			}
-			if (any_to_num(List_get(p, 0)) > 31) {
-				y = any_to_num(List_get(p, 0));
-				m = (any_to_num(List_get(p, 1)) - 1);
-				d = any_to_num(List_get(p, 2));
+			if (List_getNum(p, 0) > 31) {
+				y = List_getNum(p, 0);
+				m = (List_getNum(p, 1) - 1);
+				d = List_getNum(p, 2);
 			} else {
-				m = (any_to_num(List_get(p, 0)) - 1);
-				d = any_to_num(List_get(p, 1));
-				y = any_to_num(List_get(p, 2));
+				m = (List_getNum(p, 0) - 1);
+				d = List_getNum(p, 1);
+				y = List_getNum(p, 2);
 			}
 			continue;
 		}
@@ -382,9 +387,9 @@ Number Date_parse(const char *s)
 				return NAN;
 			}
 			tp = as3_split_nums(any_str(w), ":", &Date_class);
-			h = any_to_num(List_get(tp, 0));
-			mi = any_to_num(List_get(tp, 1));
-			se = (((int64_t)(List_length(AS3_NN(As3List *, tp))) > (int64_t)2) ? any_to_num(List_get(tp, 2)) : 0);
+			h = List_getNum(tp, 0);
+			mi = List_getNum(tp, 1);
+			se = (((int64_t)(List_length(AS3_NN(As3List *, tp))) > (int64_t)2) ? List_getNum(tp, 2) : 0);
 			if (((((int64_t)(List_length(AS3_NN(As3List *, tp))) > (int64_t)3) || isnan((Number)h)) || isnan((Number)mi)) || isnan((Number)se)) {
 				return NAN;
 			}

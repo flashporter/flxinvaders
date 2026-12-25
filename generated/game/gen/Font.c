@@ -1,6 +1,8 @@
 /* flash/text/Font.as (translated by as2c: do not edit, fix the tool) */
 #include "../game.h"
 
+static As3DynSite _dx1; /* a dynamic access's site */
+
 As3List *Font_registered;
 
 static const As3GcRef Font_gcRefs[] = {
@@ -12,6 +14,7 @@ const As3Class Font_class = {
 	"Font", NULL, (void *(*)(void))Font_new,
 	.gcRefs = Font_gcRefs,
 	.gcRefCount = 3,
+	.qualified = "flash.text::Font",
 };
 
 Font *Font_new(void)
@@ -27,6 +30,11 @@ Font *Font_new(void)
 
 void Font_ctor(Font *self)
 {
+	/* a font of the program's own (a class that extends Font); a plain new Font() is no font: both are null */
+	if (!any_eq(dyn_get_site(&_dx1, &Font_class, any_obj(self), "constructor"), any_class(&Font_class))) {
+		AS3_STORE_FIELD(const char *, self, self->fontStyle, "regular");
+		AS3_STORE_FIELD(const char *, self, self->fontType, "embedded");
+	}
 }
 
 As3List *Font_enumerateFonts(bool enumerateDeviceFonts)
@@ -54,8 +62,6 @@ bool Font_hasGlyphs(Font *self, const char *str)
 /* the field initialisers of a library class: run by every X_new before the constructors */
 void Font_fields(Font *self)
 {
-	AS3_STORE_FIELD(const char *, self, self->fontStyle, "regular");
-	AS3_STORE_FIELD(const char *, self, self->fontType, "embedded");
 }
 
 bool Font_inited;

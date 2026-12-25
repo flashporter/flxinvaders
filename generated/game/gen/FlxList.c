@@ -9,6 +9,7 @@ const As3Class FlxList_class = {
 	"FlxList", NULL, (void *(*)(void))FlxList_new,
 	.gcRefs = FlxList_gcRefs,
 	.gcRefCount = 2,
+	.qualified = "org.flixel.system::FlxList",
 };
 
 FlxList *FlxList_new(void)

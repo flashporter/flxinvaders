@@ -16,6 +16,7 @@ const As3Class Context3DBlendFactor_class = {
 	"Context3DBlendFactor", NULL, (void *(*)(void))Context3DBlendFactor_new,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "flash.display3D::Context3DBlendFactor",
 };
 
 Context3DBlendFactor *Context3DBlendFactor_new(void)

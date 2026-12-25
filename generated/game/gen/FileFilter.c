@@ -10,6 +10,7 @@ const As3Class FileFilter_class = {
 	"FileFilter", NULL, NULL,
 	.gcRefs = FileFilter_gcRefs,
 	.gcRefCount = 3,
+	.qualified = "flash.net::FileFilter",
 };
 
 FileFilter *FileFilter_new(const char *description, const char *extension, const char *macType)

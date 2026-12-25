@@ -14,6 +14,7 @@ const As3Class FrameRecord_class = {
 	"FrameRecord", NULL, (void *(*)(void))FrameRecord_new,
 	.gcRefs = FrameRecord_gcRefs,
 	.gcRefCount = 2,
+	.qualified = "org.flixel.system.replay::FrameRecord",
 };
 
 FrameRecord *FrameRecord_new(void)
@@ -44,12 +45,12 @@ void FrameRecord_ctor(FrameRecord *self)
  * @return A reference to this <code>FrameRecord</code> object.
  *
  */
-FrameRecord *FrameRecord_create(FrameRecord *self, Number Frame, As3List *Keys, MouseRecord *Mouse)
+FrameRecord *FrameRecord_create(FrameRecord *self, Number Frame, As3List *Keys, MouseRecord *Mouse_)
 {
 	AS3_SELF(self);
 	self->frame = AS3_INT(Frame);
 	AS3_STORE_FIELD(As3List *, self, self->keys, Keys);
-	AS3_STORE_FIELD(MouseRecord *, self, self->mouse, Mouse);
+	AS3_STORE_FIELD(MouseRecord *, self, self->mouse, Mouse_);
 	return self;
 	return NULL;
 }

@@ -19,6 +19,7 @@ const As3Class TimerManager_class = {
 	.gvt = &TimerManager_gvt,
 	.gcRefs = TimerManager_gcRefs,
 	.gcRefCount = 2,
+	.qualified = "org.flixel.plugin::TimerManager",
 };
 
 TimerManager *TimerManager_new(void)
@@ -76,10 +77,10 @@ void TimerManager_update(TimerManager *self)
  *
  * @param	Timer	The <code>FlxTimer</code> you want to add to the manager.
  */
-void TimerManager_add(TimerManager *self, FlxTimer *Timer)
+void TimerManager_add(TimerManager *self, FlxTimer *Timer_)
 {
 	AS3_SELF(self);
-	List_push(AS3_NN(As3List *, self->_timers), any_obj(Timer));
+	List_push(AS3_NN(As3List *, self->_timers), any_obj(Timer_));
 }
 
 /**
@@ -88,11 +89,11 @@ void TimerManager_add(TimerManager *self, FlxTimer *Timer)
  *
  * @param	Timer	The <code>FlxTimer</code> you want to remove from the manager.
  */
-void TimerManager_remove(TimerManager *self, FlxTimer *Timer)
+void TimerManager_remove(TimerManager *self, FlxTimer *Timer_)
 {
 	int32_t index_ = 0;
 	AS3_SELF(self);
-	index_ = List_indexOf(AS3_NN(As3List *, self->_timers), any_obj(Timer));
+	index_ = List_indexOf(AS3_NN(As3List *, self->_timers), any_obj(Timer_));
 	if (index_ >= 0) {
 		List_spliceDrop(AS3_NN(As3List *, self->_timers), index_, 1, NULL);
 	}

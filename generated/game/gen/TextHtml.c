@@ -5,6 +5,7 @@ const As3Class TextHtml_class = {
 	"TextHtml", NULL, (void *(*)(void))TextHtml_new,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "flash.text::TextHtml",
 };
 
 TextHtml *TextHtml_new(void)
@@ -33,10 +34,36 @@ const char *TextHtml_toHtml(const char *text, Any formatAlign)
 	lines = as3_str_split(AS3_NN(const char *, text), "\r", 0x7fffffff);
 	out = "";
 	for (i = 0; (int64_t)i < (int64_t)(List_length(AS3_NN(As3List *, lines))); i++) {
-		line = List_join(AS3_NN(As3List *, as3_str_split(AS3_NN(const char *, List_join(AS3_NN(As3List *, as3_str_split(AS3_NN(const char *, List_join(AS3_NN(As3List *, as3_str_split(AS3_NN(const char *, any_String(List_get(lines, i))), "&", 0x7fffffff)), "&amp;")), "<", 0x7fffffff)), "&lt;")), ">", 0x7fffffff)), "&gt;");
+		line = TextHtml_escape(any_String(List_get(lines, i)));
 		out = AS3_CAT_OWN(&out_own, out, AS3_CAT("<P ALIGN=\"", align, "\">", line, "</P>"));
 	}
 	return out;
+	return NULL;
+}
+
+/* what stands for < > & in text that is shown as HTML */
+const char *TextHtml_escape(const char *s)
+{
+	return List_join(AS3_NN(As3List *, as3_str_split(AS3_NN(const char *, List_join(AS3_NN(As3List *, as3_str_split(AS3_NN(const char *, List_join(AS3_NN(As3List *, as3_str_split(AS3_NN(const char *, s), "&", 0x7fffffff)), "&amp;")), "<", 0x7fffffff)), "&lt;")), ">", 0x7fffffff)), "&gt;");
+	return NULL;
+}
+
+/* the character an entity (without its & and ;) stands for: a name, #38 or #x26; null: it is none */
+const char *TextHtml_entity(const char *name)
+{
+	bool hex = false;
+	const char *digits = NULL;
+	int32_t code = 0;
+	if (!as3_streq(as3_str_charAt(AS3_NN(const char *, name), 0), "#")) {
+		return (as3_streq(name, "lt") ? "<" : (as3_streq(name, "gt") ? ">" : (as3_streq(name, "amp") ? "&" : (as3_streq(name, "quot") ? "\"" : (as3_streq(name, "apos") ? "'" : (as3_streq(name, "nbsp") ? " " : NULL))))));
+	}
+	hex = (as3_streq(as3_str_charAt(AS3_NN(const char *, name), 1), "x") || as3_streq(as3_str_charAt(AS3_NN(const char *, name), 1), "X"));
+	digits = as3_str_substring(AS3_NN(const char *, name), (hex ? 2 : 1), 0x7fffffff);
+	if (((as3_strlen(AS3_NN(const char *, digits)) == 0) || (as3_strlen(AS3_NN(const char *, digits)) > 7)) || (((RegExp_inited ? (void)0 : RegExp_static_init()), RegExp_stringSearch(digits, (hex ? RegExp_new(any_str("[^0-9A-Fa-f]"), any_str("")) : RegExp_new(any_str("[^0-9]"), any_str(""))))) >= 0)) {
+		return NULL;
+	}
+	code = AS3_INT(parseIntRadix(digits, (hex ? 16 : 10)));
+	return (((code > 0) && (code <= 0xFFFF)) ? as3_fromCharCode(code) : NULL);
 	return NULL;
 }
 
@@ -68,7 +95,7 @@ const char *TextHtml_toText(const char *value)
 		} else if (as3_streq(ch, "&")) {
 			semi = as3_str_indexOf(AS3_NN(const char *, value), ";", i);
 			ent = ((semi > i) ? as3_str_substring(AS3_NN(const char *, value), (Number)(((int64_t)i + 1)), semi) : "");
-			rep = (as3_streq(ent, "lt") ? "<" : (as3_streq(ent, "gt") ? ">" : (as3_streq(ent, "amp") ? "&" : (as3_streq(ent, "quot") ? "\"" : (as3_streq(ent, "apos") ? "'" : (as3_streq(ent, "nbsp") ? " " : NULL))))));
+			rep = TextHtml_entity(ent);
 			if (rep != NULL) {
 				out = AS3_CAT(out, rep);
 				i = (int32_t)(uint32_t)(((int64_t)semi + 1));

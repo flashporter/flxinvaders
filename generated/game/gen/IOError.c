@@ -10,6 +10,7 @@ const As3Class IOError_class = {
 	"IOError", &Error_class, NULL,
 	.gcRefs = IOError_gcRefs,
 	.gcRefCount = 3,
+	.qualified = "flash.errors::IOError",
 };
 
 IOError *IOError_new(const char *message, int32_t id)

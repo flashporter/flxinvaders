@@ -54,6 +54,7 @@ const As3Class FlxTilemap_class = {
 	.gvt = &FlxTilemap_gvt,
 	.gcRefs = FlxTilemap_gcRefs,
 	.gcRefCount = 21,
+	.qualified = "org.flixel::FlxTilemap",
 };
 
 FlxTilemap *FlxTilemap_new(void)
@@ -293,7 +294,7 @@ void FlxTilemap_update(FlxTilemap *self)
  * @param	Buffer		The <code>FlxTilemapBuffer</code> you are rendering to.
  * @param	Camera		The related <code>FlxCamera</code>, mainly for scroll values.
  */
-void FlxTilemap_drawTilemap(FlxTilemap *self, FlxTilemapBuffer *Buffer, FlxCamera *Camera)
+void FlxTilemap_drawTilemap(FlxTilemap *self, FlxTilemapBuffer *Buffer, FlxCamera *Camera_)
 {
 	int32_t screenXInTiles = 0;
 	int32_t screenYInTiles = 0;
@@ -310,9 +311,9 @@ void FlxTilemap_drawTilemap(FlxTilemap *self, FlxTilemapBuffer *Buffer, FlxCamer
 	AS3_SELF(self);
 	FlxTilemapBuffer_fill((FlxTilemapBuffer *)Buffer, 0);
 	/* Copy tile images into the tile buffer */
-	_t1 = self->_point, AS3_NN(FlxPoint *, _t1)->x = (AS3_INT((AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera)->scroll)->x * AS3_NN(FlxPoint *, self->scrollFactor)->x)) - self->x);
+	_t1 = self->_point, AS3_NN(FlxPoint *, _t1)->x = (AS3_INT((AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera_)->scroll)->x * AS3_NN(FlxPoint *, self->scrollFactor)->x)) - self->x);
 	/* modified from getScreenXY() */
-	_t2 = self->_point, AS3_NN(FlxPoint *, _t2)->y = (AS3_INT((AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera)->scroll)->y * AS3_NN(FlxPoint *, self->scrollFactor)->y)) - self->y);
+	_t2 = self->_point, AS3_NN(FlxPoint *, _t2)->y = (AS3_INT((AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera_)->scroll)->y * AS3_NN(FlxPoint *, self->scrollFactor)->y)) - self->y);
 	screenXInTiles = AS3_INT(((Number)((AS3_NN(FlxPoint *, self->_point)->x + ((((AS3_NN(FlxPoint *, self->_point)->x > 0)) ? 0.0000001 : (-0.0000001))))) / self->_tileWidth));
 	screenYInTiles = AS3_INT(((Number)((AS3_NN(FlxPoint *, self->_point)->y + ((((AS3_NN(FlxPoint *, self->_point)->y > 0)) ? 0.0000001 : (-0.0000001))))) / self->_tileHeight));
 	screenRows = AS3_NN(FlxTilemapBuffer *, Buffer)->rows;
@@ -338,7 +339,7 @@ void FlxTilemap_drawTilemap(FlxTilemap *self, FlxTilemapBuffer *Buffer, FlxCamer
 		column = 0;
 		self->_flashPoint->x = 0;
 		while (column < screenColumns) {
-			AS3_STORE_FIELD(Rectangle *, self, self->_flashRect, ((Rectangle *)((void *)any_to_obj(List_getU(self->_rects, columnIndex)))));
+			AS3_STORE_FIELD(Rectangle *, self, self->_flashRect, ((Rectangle *)any_as_Rectangle(List_getU(self->_rects, columnIndex))));
 			if (self->_flashRect != NULL) {
 				BitmapData_copyPixels((BitmapData *)(FlxTilemapBuffer_get_pixels(Buffer)), (const BitmapData *)self->_tiles, (*self->_flashRect), (*self->_flashPoint), true);
 				if (FlxG_visualDebug && !self->ignoreDrawDebug) {
@@ -652,7 +653,7 @@ As3List *FlxTilemap_computePathDistance(FlxTilemap *self, uint32_t StartIndex, u
 	}
 	List_setU(distances, StartIndex, any_num(0));
 	distance = 1;
-	neighbors = LIST(any_num(StartIndex));
+	neighbors = LIST_NUMS((Number)(StartIndex));
 	foundEnd = false;
 	while ((int64_t)(List_length(AS3_NN(As3List *, neighbors))) > (int64_t)0) {
 		current = neighbors;
@@ -660,7 +661,7 @@ As3List *FlxTilemap_computePathDistance(FlxTilemap *self, uint32_t StartIndex, u
 		i = 0;
 		currentLength = List_length(AS3_NN(As3List *, current));
 		while ((int64_t)i < (int64_t)currentLength) {
-			currentIndex = AS3_UINT(any_to_num((_t1 = current, _t2 = i++, List_get(_t1, _t2))));
+			currentIndex = AS3_UINT((_t1 = current, _t2 = i++, List_getNum(_t1, _t2)));
 			if (currentIndex == EndIndex) {
 				foundEnd = true;
 				List_setLength(neighbors, 0, ANY_UNDEF);
@@ -835,7 +836,7 @@ void FlxTilemap_walkPath(FlxTilemap *self, As3List *Data, uint32_t Start, As3Lis
  *
  * @return	Whether or not the two objects overlap.
  */
-bool FlxTilemap_overlaps(FlxTilemap *self, FlxBasic *ObjectOrGroup, bool InScreenSpace, FlxCamera *Camera)
+bool FlxTilemap_overlaps(FlxTilemap *self, FlxBasic *ObjectOrGroup, bool InScreenSpace, FlxCamera *Camera_)
 {
 	bool results = false;
 	FlxBasic *basic = NULL;
@@ -855,7 +856,7 @@ bool FlxTilemap_overlaps(FlxTilemap *self, FlxBasic *ObjectOrGroup, bool InScree
 					results = true;
 				}
 			} else {
-				if (V_FlxObject_overlaps(self, basic, InScreenSpace, Camera)) {
+				if (V_FlxObject_overlaps(self, basic, InScreenSpace, Camera_)) {
 					results = true;
 				}
 			}
@@ -881,7 +882,7 @@ bool FlxTilemap_overlaps(FlxTilemap *self, FlxBasic *ObjectOrGroup, bool InScree
  *
  * @return	Whether or not the two objects overlap.
  */
-bool FlxTilemap_overlapsAt(FlxTilemap *self, Number X, Number Y, FlxBasic *ObjectOrGroup, bool InScreenSpace, FlxCamera *Camera)
+bool FlxTilemap_overlapsAt(FlxTilemap *self, Number X, Number Y, FlxBasic *ObjectOrGroup, bool InScreenSpace, FlxCamera *Camera_)
 {
 	bool results = false;
 	FlxBasic *basic = NULL;
@@ -903,7 +904,7 @@ bool FlxTilemap_overlapsAt(FlxTilemap *self, Number X, Number Y, FlxBasic *Objec
 					results = true;
 				}
 			} else {
-				if (V_FlxObject_overlapsAt(self, X, Y, basic, InScreenSpace, Camera)) {
+				if (V_FlxObject_overlapsAt(self, X, Y, basic, InScreenSpace, Camera_)) {
 					results = true;
 				}
 			}
@@ -930,7 +931,7 @@ bool FlxTilemap_overlapsAt(FlxTilemap *self, Number X, Number Y, FlxBasic *Objec
  *
  * @return	Whether there were overlaps, or if a callback was specified, whatever the return value of the callback was.
  */
-bool FlxTilemap_overlapsWithCallback(FlxTilemap *self, FlxObject *Object, Any Callback, bool FlipCallbackParams, FlxPoint *Position)
+bool FlxTilemap_overlapsWithCallback(FlxTilemap *self, FlxObject *Object_, Any Callback, bool FlipCallbackParams, FlxPoint *Position)
 {
 	bool results = false;
 	Number X = NAN;
@@ -957,10 +958,10 @@ bool FlxTilemap_overlapsWithCallback(FlxTilemap *self, FlxObject *Object, Any Ca
 		Y = AS3_NN(FlxPoint *, Position)->y;
 	}
 	/* Figure out what tiles we need to check against */
-	selectionX = AS3_INT(FlxU_floor(((Number)((AS3_NN(FlxObject *, Object)->x - X)) / self->_tileWidth)));
-	selectionY = AS3_INT(FlxU_floor(((Number)((AS3_NN(FlxObject *, Object)->y - Y)) / self->_tileHeight)));
-	selectionWidth = AS3_UINT(((_t1 = selectionX, (_t1 + (FlxU_ceil(((Number)(AS3_NN(FlxObject *, Object)->width) / self->_tileWidth))))) + 1));
-	selectionHeight = AS3_UINT(((_t2 = selectionY, (_t2 + FlxU_ceil(((Number)(AS3_NN(FlxObject *, Object)->height) / self->_tileHeight)))) + 1));
+	selectionX = AS3_INT(FlxU_floor(((Number)((AS3_NN(FlxObject *, Object_)->x - X)) / self->_tileWidth)));
+	selectionY = AS3_INT(FlxU_floor(((Number)((AS3_NN(FlxObject *, Object_)->y - Y)) / self->_tileHeight)));
+	selectionWidth = AS3_UINT(((_t1 = selectionX, (_t1 + (FlxU_ceil(((Number)(AS3_NN(FlxObject *, Object_)->width) / self->_tileWidth))))) + 1));
+	selectionHeight = AS3_UINT(((_t2 = selectionY, (_t2 + FlxU_ceil(((Number)(AS3_NN(FlxObject *, Object_)->height) / self->_tileHeight)))) + 1));
 	/* Then bound these coordinates by the map edges */
 	if (selectionX < 0) {
 		selectionX = 0;
@@ -991,23 +992,23 @@ bool FlxTilemap_overlapsWithCallback(FlxTilemap *self, FlxObject *Object, Any Ca
 				AS3_NN(FlxPoint *, AS3_NN(FlxTile *, tile)->last)->y = (AS3_NN(FlxTile *, tile)->y - deltaY);
 				if (!any_is_null(Callback)) {
 					if (FlipCallbackParams) {
-						overlapFound = any_to_bool(any_callv(Callback, 2, (Any[]){any_obj(Object), any_obj(tile)}));
+						overlapFound = any_to_bool(any_callv(Callback, 2, (Any[]){any_obj(Object_), any_obj(tile)}));
 					} else {
-						overlapFound = any_to_bool(any_callv(Callback, 2, (Any[]){any_obj(tile), any_obj(Object)}));
+						overlapFound = any_to_bool(any_callv(Callback, 2, (Any[]){any_obj(tile), any_obj(Object_)}));
 					}
 				} else {
-					overlapFound = ((((((AS3_NN(FlxObject *, Object)->x + AS3_NN(FlxObject *, Object)->width) > AS3_NN(FlxTile *, tile)->x)) && ((AS3_NN(FlxObject *, Object)->x < (AS3_NN(FlxTile *, tile)->x + AS3_NN(FlxTile *, tile)->width)))) && (((AS3_NN(FlxObject *, Object)->y + AS3_NN(FlxObject *, Object)->height) > AS3_NN(FlxTile *, tile)->y))) && ((AS3_NN(FlxObject *, Object)->y < (AS3_NN(FlxTile *, tile)->y + AS3_NN(FlxTile *, tile)->height))));
+					overlapFound = ((((((AS3_NN(FlxObject *, Object_)->x + AS3_NN(FlxObject *, Object_)->width) > AS3_NN(FlxTile *, tile)->x)) && ((AS3_NN(FlxObject *, Object_)->x < (AS3_NN(FlxTile *, tile)->x + AS3_NN(FlxTile *, tile)->width)))) && (((AS3_NN(FlxObject *, Object_)->y + AS3_NN(FlxObject *, Object_)->height) > AS3_NN(FlxTile *, tile)->y))) && ((AS3_NN(FlxObject *, Object_)->y < (AS3_NN(FlxTile *, tile)->y + AS3_NN(FlxTile *, tile)->height))));
 				}
 				if (overlapFound) {
-					if ((!any_is_null(AS3_NN(FlxTile *, tile)->callback)) && ((((AS3_NN(FlxTile *, tile)->filter == NULL)) || (as3_is_value(any_obj(Object), any_classref(AS3_NN(FlxTile *, tile)->filter)))))) {
+					if ((!any_is_null(AS3_NN(FlxTile *, tile)->callback)) && ((((AS3_NN(FlxTile *, tile)->filter == NULL)) || (as3_is_value(any_obj(Object_), any_classref(AS3_NN(FlxTile *, tile)->filter)))))) {
 						AS3_NN(FlxTile *, tile)->mapIndex = (uint32_t)(((int64_t)rowStart + column));
-						any_callv(AS3_NN(FlxTile *, tile)->callback, 2, (Any[]){any_obj(tile), any_obj(Object)});
+						any_callv(AS3_NN(FlxTile *, tile)->callback, 2, (Any[]){any_obj(tile), any_obj(Object_)});
 					}
 					results = true;
 				}
-			} else if ((!any_is_null(AS3_NN(FlxTile *, tile)->callback)) && ((((AS3_NN(FlxTile *, tile)->filter == NULL)) || (as3_is_value(any_obj(Object), any_classref(AS3_NN(FlxTile *, tile)->filter)))))) {
+			} else if ((!any_is_null(AS3_NN(FlxTile *, tile)->callback)) && ((((AS3_NN(FlxTile *, tile)->filter == NULL)) || (as3_is_value(any_obj(Object_), any_classref(AS3_NN(FlxTile *, tile)->filter)))))) {
 				AS3_NN(FlxTile *, tile)->mapIndex = (uint32_t)(((int64_t)rowStart + column));
-				any_callv(AS3_NN(FlxTile *, tile)->callback, 2, (Any[]){any_obj(tile), any_obj(Object)});
+				any_callv(AS3_NN(FlxTile *, tile)->callback, 2, (Any[]){any_obj(tile), any_obj(Object_)});
 			}
 			column++;
 		}
@@ -1027,7 +1028,7 @@ bool FlxTilemap_overlapsWithCallback(FlxTilemap *self, FlxObject *Object, Any Ca
  *
  * @return	Whether or not the point overlaps this object.
  */
-bool FlxTilemap_overlapsPoint(FlxTilemap *self, FlxPoint *Point, bool InScreenSpace, FlxCamera *Camera)
+bool FlxTilemap_overlapsPoint(FlxTilemap *self, FlxPoint *Point_, bool InScreenSpace, FlxCamera *Camera_)
 {
 	As3List *_t1;
 	As3List *_t2;
@@ -1040,17 +1041,17 @@ bool FlxTilemap_overlapsPoint(FlxTilemap *self, FlxPoint *Point, bool InScreenSp
 	AS3_SELF(self);
 	if (!InScreenSpace) {
 		_t1 = self->_tileObjects;
-		_t4 = (_t2 = self->_data, _t3 = AS3_UINT((((Number)(AS3_UINT(((Number)((AS3_NN(FlxPoint *, Point)->y - self->y)) / self->_tileHeight))) * self->widthInTiles) + ((Number)((AS3_NN(FlxPoint *, Point)->x - self->x)) / self->_tileWidth))), List_getU(_t2, _t3));
+		_t4 = (_t2 = self->_data, _t3 = AS3_UINT((((Number)(AS3_UINT(((Number)((AS3_NN(FlxPoint *, Point_)->y - self->y)) / self->_tileHeight))) * self->widthInTiles) + ((Number)((AS3_NN(FlxPoint *, Point_)->x - self->x)) / self->_tileWidth))), List_getU(_t2, _t3));
 		return ((int64_t)(AS3_NN(FlxTile *, (AS3_AS(any_to_inst(List_index_in(NULL, _t1, _t4)), FlxTile)))->allowCollisions) > (int64_t)0);
 	}
-	if (Camera == NULL) {
-		Camera = FlxG_camera;
+	if (Camera_ == NULL) {
+		Camera_ = FlxG_camera;
 	}
-	AS3_NN(FlxPoint *, Point)->x = (AS3_NN(FlxPoint *, Point)->x - AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera)->scroll)->x);
-	AS3_NN(FlxPoint *, Point)->y = (AS3_NN(FlxPoint *, Point)->y - AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera)->scroll)->y);
-	FlxObject_getScreenXY((FlxObject *)self, self->_point, Camera);
+	AS3_NN(FlxPoint *, Point_)->x = (AS3_NN(FlxPoint *, Point_)->x - AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera_)->scroll)->x);
+	AS3_NN(FlxPoint *, Point_)->y = (AS3_NN(FlxPoint *, Point_)->y - AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera_)->scroll)->y);
+	FlxObject_getScreenXY((FlxObject *)self, self->_point, Camera_);
 	_t5 = self->_tileObjects;
-	_t8 = (_t6 = self->_data, _t7 = AS3_UINT((((Number)(AS3_UINT(((Number)((AS3_NN(FlxPoint *, Point)->y - AS3_NN(FlxPoint *, self->_point)->y)) / self->_tileHeight))) * self->widthInTiles) + ((Number)((AS3_NN(FlxPoint *, Point)->x - AS3_NN(FlxPoint *, self->_point)->x)) / self->_tileWidth))), List_getU(_t6, _t7));
+	_t8 = (_t6 = self->_data, _t7 = AS3_UINT((((Number)(AS3_UINT(((Number)((AS3_NN(FlxPoint *, Point_)->y - AS3_NN(FlxPoint *, self->_point)->y)) / self->_tileHeight))) * self->widthInTiles) + ((Number)((AS3_NN(FlxPoint *, Point_)->x - AS3_NN(FlxPoint *, self->_point)->x)) / self->_tileWidth))), List_getU(_t6, _t7));
 	return ((int64_t)(AS3_NN(FlxTile *, (AS3_AS(any_to_inst(List_index_in(NULL, _t5, _t8)), FlxTile)))->allowCollisions) > (int64_t)0);
 	return false;
 }
@@ -1262,13 +1263,13 @@ void FlxTilemap_setTileProperties(FlxTilemap *self, uint32_t Tile, uint32_t Allo
  * @param	Border			Adjusts the camera follow boundary by whatever number of tiles you specify here.  Handy for blocking off deadends that are offscreen, etc.  Use a negative number to add padding instead of hiding the edges.
  * @param	UpdateWorld		Whether to update the collision system's world size, default value is true.
  */
-void FlxTilemap_follow(FlxTilemap *self, FlxCamera *Camera, int32_t Border, bool UpdateWorld)
+void FlxTilemap_follow(FlxTilemap *self, FlxCamera *Camera_, int32_t Border, bool UpdateWorld)
 {
 	AS3_SELF(self);
-	if (Camera == NULL) {
-		Camera = FlxG_camera;
+	if (Camera_ == NULL) {
+		Camera_ = FlxG_camera;
 	}
-	FlxCamera_setBounds((FlxCamera *)Camera, (self->x + ((Number)Border * self->_tileWidth)), (self->y + ((Number)Border * self->_tileHeight)), (self->width - (((Number)Border * self->_tileWidth) * 2)), (self->height - (((Number)Border * self->_tileHeight) * 2)), UpdateWorld);
+	FlxCamera_setBounds((FlxCamera *)Camera_, (self->x + ((Number)Border * self->_tileWidth)), (self->y + ((Number)Border * self->_tileHeight)), (self->width - (((Number)Border * self->_tileWidth) * 2)), (self->height - (((Number)Border * self->_tileHeight) * 2)), UpdateWorld);
 }
 
 /**

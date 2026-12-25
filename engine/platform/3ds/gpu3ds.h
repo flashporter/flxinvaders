@@ -10,6 +10,7 @@ bool Gpu3ds_init(void);
 void Gpu3ds_prepare(void);
 extern bool Gpu3ds_wantLower; /* before Gpu3ds_prepare: something is drawn into the lower screen's own picture */
 bool Gpu3ds_vramRoom(size_t bytes);
+void Gpu3ds_vramAtEnd(size_t bytes, void *hold[2]);
 void *Gpu3ds_vramSteer(size_t bytes);
 /* inside C3D_FrameBegin/End: plays the list recorded by the last Port_frame.
    game = true: into the scene textures (left eye, and right eye when Port_stereo).
@@ -42,13 +43,16 @@ void GpuPica_reportDvlb(const void *data, uint32_t size); /* a DVLB's shape */
    Can be called without Gpu3ds_render: the last pictures stay (pause). */
 void Gpu3ds_present(C3D_RenderTarget *top, C3D_RenderTarget *topRight, C3D_RenderTarget *bottom, bool stretch, bool mirror);
 extern uint32_t Gpu3ds_uploadedBytes;
+extern uint32_t Gpu3ds_sceneKept; /* frames whose scene was the last one's: both eyes' pictures stayed (Gpu_sceneAgain) */
 extern uint32_t Gpu3ds_lowerKept; /* frames whose lower screen was the last one's: not drawn again (runtime.log) */
 /* linear memory (textures, sounds) with room made for it (gpu.c linear_give): NULL only when nothing idle is left */
 void *Gpu3ds_linearAlloc(size_t bytes);
 extern uint32_t Gpu3ds_gaveTextures, Gpu3ds_gaveSounds, Gpu3ds_compactions; /* given back for that so far; textures put together (runtime.log) */
 extern uint32_t Gpu3ds_parks, Gpu3ds_unparks; /* surfaces moved to linear memory and back (gpu.c surfaces_prepare) */
+extern uint32_t Gpu3ds_sinks, Gpu3ds_sinksFreed, Gpu3ds_coarse; /* textures moved to video memory, and given up there (gpu.c textures_sink) */
 /* automatic surfaces refused by Gpu_surfaceRoom (gpu.c surface_room): no two slots open, no video memory; runtime.log */
 extern uint32_t Gpu3ds_refusedSlots, Gpu3ds_refusedVram;
+void Gpu3ds_surfaceReport(char *out, size_t size); /* the surfaces in video memory: KB, texture size, frames since their last use */
 int Gpu3ds_openSlots(void); /* surface slots without an owner */
 /* the largest block of video memory that can be had now, in either bank and in each (gpu.c, platform/common/memprobe.h):
    with vramSpaceFree, whether the free memory is in one piece. Runs on the main thread only (VRAM is taken there) */
@@ -59,10 +63,14 @@ bool Media3ds_giveOne(void);
 void Media3ds_frame(void);
 void Media3ds_settle(void); /* the reader thread reads nothing ahead any more (the end) */
 void Gpu3ds_textureReport(char *out, size_t size); /* the live textures (linear memory) by size, the 8 largest */
+void Gpu3ds_uploadReport(char *out, size_t size, uint32_t frames); /* the pictures that were uploaded most since the last call */
 #ifndef GPU3DS_MAX_OBJECTS /* PORT_CFLAGS=-DGPU3DS_MAX_OBJECTS=3000: frames ended in the middle (gpu.c restart_queue), to test that */
 #define GPU3DS_MAX_OBJECTS 6144 /* C2D_Init: quads a frame (128 bytes of linear memory each, and 12 of indices) */
 #endif
 extern int Gpu3ds_targetSwitches; /* render target switches */
+extern uint32_t Gpu3ds_notDrawn; /* pictures left out of a frame: no memory */
+extern char Gpu3ds_fullText[];   /* what stood there at the first time */
+extern uint32_t Gpu_trianglesNoRoom; /* pictures of triangles left out: no room for their texture */
 extern int Gpu3ds_frameRestarts; /* GPU frames ended in the middle (vertex or command buffer nearly full) */
 extern u64 Gpu3ds_restartWaitTicks; /* CPU ticks spent waiting for the GPU in those restarts (runtime.log) */
 extern uint32_t Gpu3ds_diag[4];

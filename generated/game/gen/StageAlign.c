@@ -14,6 +14,7 @@ const As3Class StageAlign_class = {
 	"StageAlign", NULL, (void *(*)(void))StageAlign_new,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "flash.display::StageAlign",
 };
 
 StageAlign *StageAlign_new(void)

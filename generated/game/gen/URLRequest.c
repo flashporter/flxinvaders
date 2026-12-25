@@ -14,6 +14,7 @@ const As3Class URLRequest_class = {
 	"URLRequest", NULL, NULL,
 	.gcRefs = URLRequest_gcRefs,
 	.gcRefCount = 7,
+	.qualified = "flash.net::URLRequest",
 };
 
 URLRequest *URLRequest_new(const char *url)
@@ -35,7 +36,6 @@ void URLRequest_fields(URLRequest *self)
 {
 	AS3_STORE_FIELD(const char *, self, self->method, "GET");
 	self->data = ANY_NULL;
-	AS3_STORE_FIELD(const char *, self, self->contentType, "application/x-www-form-urlencoded");
 	AS3_STORE_FIELD(As3List *, self, self->requestHeaders, List_new());
 	self->followRedirects = true;
 	self->cacheResponse = true;

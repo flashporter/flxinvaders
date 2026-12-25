@@ -15,13 +15,19 @@ pkgfn_escape *pkgfn_escape_new(void)
 	return self;
 }
 
+/* the top-level function's signature in Flash (avmplus actionscript.lang.as: s:String="undefined"); a */
+/* null String (from undefined or null: coerce_s) is read as "null" (Toplevel::escape: if (!in) in = */
+/* core->knull; T_UriNull) */
 void pkgfn_escape_ctor(pkgfn_escape *self)
 {
 }
 
+/* the top-level function's signature in Flash (avmplus actionscript.lang.as: s:String="undefined"); a */
+/* null String (from undefined or null: coerce_s) is read as "null" (Toplevel::escape: if (!in) in = */
+/* core->knull; T_UriNull) */
 const char *pkgfn_escape_call(const char *s)
 {
-	return URICodec_escape(s);
+	return URICodec_escape(((s == NULL) ? "null" : s));
 	return NULL;
 }
 

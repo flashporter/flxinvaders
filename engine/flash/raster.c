@@ -6,21 +6,24 @@
  * every frame (Utils.gradientOverlay): in AS3 that was 84% of the frame time.
  *
  *   pts  [x0, y0, x1, y1, ...] in target pixels, NaN NaN between subpaths (each subpath closed)
- *   fill ["solid", rgb, alpha] | ["linear" / "radial", colors, alphas, ratios, matrix] |
- *        ["bitmap", bitmapData, matrix, repeat]      (matrix: [a, b, c, d, tx, ty])
+ *   fill ["solid", rgb, alpha] | ["linear" / "radial", colors, alphas, ratios, matrix, spread, focal, linearRGB] |
+ *        ["bitmap", bitmapData, matrix, repeat, smooth]      (matrix: [a, b, c, d, tx, ty])
  *   m    shape space -> target;  ct  [redMul, greenMul, blueMul, alphaMul, redOff, greenOff, blueOff, alphaOff]
+ * NaN NaN in front of the first point: filled with the non-zero rule (drawPath's winding), else even-odd.
  */
 #include <math.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include "../as3/as3rt.h"
+#include "../as3/as3rt_internal.h" /* list_reserve_to */
 #include "flash.h"
 #include "filters.h"
 #include "gpu.h" /* Gpu_gradientStrip */
 
 static Number num_at(const As3List *l, int32_t i)
 {
-	return any_to_num(List_get(l, i));
+	return List_getNum(l, i);
 }
 
 /* m (a, b, c, d, tx, ty) inverted by geom.c Matrix_invert: one formula for the CPU drawing and Matrix.invert()
@@ -83,13 +86,19 @@ enum { FILL_SOLID, FILL_LINEAR, FILL_RADIAL, FILL_BITMAP };
 typedef struct Fill {
 	int kind;
 	bool repeat; /* a bitmap fill: false = outside the bitmap is transparent (beginBitmapFill's repeat) */
+	bool smooth; /* ... beginBitmapFill's smooth */
 	uint32_t rgb;
 	Number alpha;
 	const BitmapData *bitmap;
 	int32_t stops;
 	uint32_t *colors;
 	Number *alphas, *ratios;
+	int spread;      /* a gradient beyond its box: 0 pad (its last colour), 1 reflect, 2 repeat */
+	bool linearRGB;  /* its colours are mixed as light (interpolationMethod "linearRGB"), not as the 0..255 values */
+	Number focal;    /* a radial one: where its centre is, -1..1 of the radius along its x axis */
 	Number fi[6]; /* shape space -> bitmap / gradient box */
+	bool tilted;     /* a bitmap fill of a face of a 3D scene (Stereo_face) ... */
+	Number plane[3]; /* ... its right-eye shift at x, y of the shape */
 } Fill;
 
 /* Graphics.fillColor: the colour of the fill at target point (px, py); inv: target -> shape space */
@@ -98,6 +107,47 @@ typedef struct Fill {
 static inline Number unit01(Number t)
 {
 	return t > 0 ? (t < 1 ? t : 1) : 0;
+}
+
+static bool fill_plane(const As3List *fill, Number plane[3]);
+
+/* where the point (gx, gy) of the gradient box (-819.2 .. 819.2) is between the gradient's two ends, 0..1 */
+static inline Number gradient_at(const Fill *f, Number gx, Number gy)
+{
+	Number t;
+	if (f->kind != FILL_RADIAL) {
+		t = (gx + 819.2) / 1638.4;
+	} else if (f->focal == 0) {
+		t = sqrt(gx * gx + gy * gy) / 819.2;
+	} else {
+		/* the way from the focal point to the point, in parts of the way on to the circle */
+		Number x = gx / 819.2 - f->focal, y = gy / 819.2, dd = x * x + y * y, fd = f->focal * x;
+		Number on = sqrt(fd * fd + dd * (1 - f->focal * f->focal)) - fd;
+		t = on > 1e-12 ? dd / on : dd > 0 ? 1 : 0;
+	}
+	if (f->spread != 0 && isfinite(t)) {
+		if (f->spread == 1) {
+			t = fabs(t - 2 * as3_floor(t / 2 + 0.5)); /* there and back */
+		} else {
+			t -= as3_floor(t);
+		}
+	}
+	return unit01(t);
+}
+
+/* the colour k (0..1) of the way from c0 to c1, without alpha */
+static uint32_t mix_channel(uint32_t c0, uint32_t c1, Number k, bool light)
+{
+	if (light) {
+		Number a = pow(c0 / 255.0, 2.2), b = pow(c1 / 255.0, 2.2);
+		return (uint32_t)round_as3(pow(a * (1 - k) + b * k, 1 / 2.2) * 255);
+	}
+	return (uint32_t)round_as3(c0 * (1 - k) + c1 * k);
+}
+static uint32_t mix_rgb(uint32_t c0, uint32_t c1, Number k, bool light)
+{
+	return (mix_channel((c0 >> 16) & 255, (c1 >> 16) & 255, k, light) << 16) | (mix_channel((c0 >> 8) & 255, (c1 >> 8) & 255, k, light) << 8) |
+		mix_channel(c0 & 255, c1 & 255, k, light);
 }
 
 static uint32_t fill_color(const Fill *f, Number px, Number py, const Number inv[6], const Number ct[8])
@@ -129,8 +179,7 @@ static uint32_t fill_color(const Fill *f, Number px, Number py, const Number inv
 	}
 	Number gx = bi[0] * sx + bi[2] * sy + bi[4];
 	Number gy = bi[1] * sx + bi[3] * sy + bi[5];
-	Number t = f->kind == FILL_RADIAL ? sqrt(gx * gx + gy * gy) / 819.2 : (gx + 819.2) / 1638.4;
-	Number ratio = unit01(t) * 255;
+	Number ratio = gradient_at(f, gx, gy) * 255;
 	if (ratio <= f->ratios[0]) {
 		return argb(f->colors[0], f->alphas[0], ct);
 	}
@@ -138,11 +187,7 @@ static uint32_t fill_color(const Fill *f, Number px, Number py, const Number inv
 		if (ratio <= f->ratios[i]) {
 			Number span = f->ratios[i] - f->ratios[i - 1];
 			Number k = (ratio - f->ratios[i - 1]) / (span > 1e-9 ? span : 1e-9);
-			uint32_t c0 = f->colors[i - 1], c1 = f->colors[i];
-			uint32_t r = (uint32_t)round_as3(((c0 >> 16) & 255) * (1 - k) + ((c1 >> 16) & 255) * k);
-			uint32_t g = (uint32_t)round_as3(((c0 >> 8) & 255) * (1 - k) + ((c1 >> 8) & 255) * k);
-			uint32_t b = (uint32_t)round_as3((c0 & 255) * (1 - k) + (c1 & 255) * k);
-			return argb((r << 16) | (g << 8) | b, f->alphas[i - 1] * (1 - k) + f->alphas[i] * k, ct);
+			return argb(mix_rgb(f->colors[i - 1], f->colors[i], k, f->linearRGB), f->alphas[i - 1] * (1 - k) + f->alphas[i] * k, ct);
 		}
 	return argb(f->colors[f->stops - 1], f->alphas[f->stops - 1], ct);
 }
@@ -174,7 +219,8 @@ static struct RampKept {
 	int32_t stops;
 	uint32_t colors[RAMP_STOPS];
 	Number alphas[RAMP_STOPS], ratios[RAMP_STOPS], ct[8];
-	uint32_t used;
+	bool linearRGB;
+	uint32_t used, made; /* made: another number each time the entry is another gradient */
 	Ramp ramp;
 } rampsKept[RAMPS_KEPT];
 static uint32_t rampUses;
@@ -190,7 +236,7 @@ static Ramp *ramp_of(Ramp *own, const Fill *f, const Number ct[8])
 	struct RampKept *oldest = &rampsKept[0];
 	for (int i = 0; i < RAMPS_KEPT; i++) {
 		struct RampKept *k = &rampsKept[i];
-		if (k->stops == f->stops && memcmp(k->colors, f->colors, n * sizeof(uint32_t)) == 0 && memcmp(k->alphas, f->alphas, n * sizeof(Number)) == 0 &&
+		if (k->stops == f->stops && k->linearRGB == f->linearRGB && memcmp(k->colors, f->colors, n * sizeof(uint32_t)) == 0 && memcmp(k->alphas, f->alphas, n * sizeof(Number)) == 0 &&
 			memcmp(k->ratios, f->ratios, n * sizeof(Number)) == 0 && memcmp(k->ct, ct, sizeof k->ct) == 0) {
 			k->used = ++rampUses;
 			k->ramp.f = f, k->ramp.ct = ct;
@@ -198,10 +244,10 @@ static Ramp *ramp_of(Ramp *own, const Fill *f, const Number ct[8])
 		}
 		oldest = k->used < oldest->used ? k : oldest;
 	}
-	oldest->stops = f->stops;
+	oldest->stops = f->stops, oldest->linearRGB = f->linearRGB;
 	memcpy(oldest->colors, f->colors, n * sizeof(uint32_t)), memcpy(oldest->alphas, f->alphas, n * sizeof(Number));
 	memcpy(oldest->ratios, f->ratios, n * sizeof(Number)), memcpy(oldest->ct, ct, sizeof oldest->ct);
-	oldest->used = ++rampUses;
+	oldest->used = ++rampUses, oldest->made = rampUses;
 	ramp_init(&oldest->ramp, f, ct);
 	return &oldest->ramp;
 }
@@ -218,11 +264,7 @@ static uint32_t ramp_entry(const Fill *f, const Number ct[8], int i)
 				if (ratio <= f->ratios[s]) {
 					Number span = f->ratios[s] - f->ratios[s - 1];
 					Number k = (ratio - f->ratios[s - 1]) / (span > 1e-9 ? span : 1e-9);
-					uint32_t c0 = f->colors[s - 1], c1 = f->colors[s];
-					uint32_t r = (uint32_t)round_as3(((c0 >> 16) & 255) * (1 - k) + ((c1 >> 16) & 255) * k);
-					uint32_t g = (uint32_t)round_as3(((c0 >> 8) & 255) * (1 - k) + ((c1 >> 8) & 255) * k);
-					uint32_t b = (uint32_t)round_as3((c0 & 255) * (1 - k) + (c1 & 255) * k);
-					c = argb((r << 16) | (g << 8) | b, f->alphas[s - 1] * (1 - k) + f->alphas[s] * k, ct);
+					c = argb(mix_rgb(f->colors[s - 1], f->colors[s], k, f->linearRGB), f->alphas[s - 1] * (1 - k) + f->alphas[s] * k, ct);
 					break;
 				}
 		}
@@ -237,6 +279,24 @@ static inline uint32_t ramp_at(Ramp *r, int32_t i)
 		r->have[i] = 1;
 	}
 	return r->c[i];
+}
+
+/* a translucent colour over a run of pixels: plot's result is worked out again only where the pixel below is another one than the
+   last (a layer is empty nearly everywhere). The target's pixels are there and its own (BITMAP_WRITTEN) */
+static void blend_span(BitmapData *target, int32_t y, int32_t xa, int32_t xb, uint32_t c)
+{
+	uint32_t *row = &target->pixels[(size_t)y * (size_t)target->width];
+	uint32_t lastD = 0, lastR = 0;
+	bool have = false;
+	for (int32_t x = xa; x <= xb; x++) {
+		const uint32_t d = row[x];
+		if (have && d == lastD) {
+			row[x] = lastR;
+			continue;
+		}
+		plot(target, x, y, c);
+		lastD = d, lastR = row[x], have = true;
+	}
 }
 
 /* plot() for a run of pixels of one row: the colour of the run comes from the ramp; the blend of a
@@ -257,7 +317,7 @@ static void gradient_span(BitmapData *target, int32_t y, int32_t xa, int32_t xb,
 	uint32_t *row = &target->pixels[y * target->width];
 	uint32_t lastC = 0, lastD = 0, lastR = 0;
 	bool have = false;
-	if (f->kind == FILL_LINEAR) {
+	if (f->kind == FILL_LINEAR && f->spread == 0) {
 		/* the ramp index of a linear gradient is monotonic along the row: the same index at both ends is
 		   one colour for the whole span (a vertical gradient: every row). The same pixels without a
 		   division per pixel: Kingdom's Sky and Haze (Utils.gradientOverlay, 288x160 every second frame)
@@ -277,21 +337,12 @@ static void gradient_span(BitmapData *target, int32_t y, int32_t xa, int32_t xb,
 				target->solid = false;
 				return;
 			}
-			for (int32_t x = xa; x <= xb; x++) {
-				uint32_t d = row[x];
-				if (have && d == lastD) {
-					row[x] = lastR;
-					continue;
-				}
-				plot(target, x, y, c);
-				lastD = d, lastR = row[x], have = true;
-			}
+			blend_span(target, y, xa, xb, c);
 			return;
 		}
 	}
 	for (int32_t x = xa; x <= xb; x++, gx += dgx, gy += dgy) {
-		Number t = f->kind == FILL_RADIAL ? sqrt(gx * gx + gy * gy) / 819.2 : (gx + 819.2) / 1638.4;
-		int32_t idx = (int32_t)(unit01(t) * 255 + 0.5);
+		int32_t idx = (int32_t)(gradient_at(f, gx, gy) * 255 + 0.5);
 		uint32_t c = ramp_at(ramp, idx);
 		uint32_t a = c >> 24;
 		if (a == 0) {
@@ -457,6 +508,8 @@ static bool rect_fill(BitmapData *target, const Number *pts, uint32_t count, con
 typedef struct BitmapRun {
 	bool ok, repeat, plain;
 	const BitmapData *bd;
+	bool packed; /* read from its packed block (from): not unpacked whole for a few triangles (Big Pixel Racing's track) */
+	PackedPixels from;
 	Number m[6]; /* target pixel -> bitmap pixel: bx = m0 * px + m2 * py + m4, by = m1 * px + m3 * py + m5 */
 	uint32_t lastS, lastC;
 	bool haveC, direct;
@@ -473,8 +526,13 @@ static void bitmap_run_init(BitmapRun *r, BitmapData *target, const Fill *f, con
 		if (!isfinite(inv[i]) || !isfinite(bi[i])) {
 			return;
 		}
-	BITMAP_SETTLE(f->bitmap);
-	if (f->bitmap->pixels == NULL || f->bitmap == target) {
+	r->packed = f->bitmap->pixels == NULL && f->bitmap->packed != NULL && !f->bitmap->ctPending;
+	if (r->packed) {
+		r->from = Packed_open(f->bitmap->packed, f->bitmap->width);
+	} else {
+		BITMAP_SETTLE(f->bitmap);
+	}
+	if ((f->bitmap->pixels == NULL && !r->packed) || f->bitmap == target) {
 		return;
 	}
 	r->bd = f->bitmap;
@@ -528,7 +586,7 @@ static void bitmap_run_span(BitmapRun *r, BitmapData *target, int32_t y, int32_t
 		} else if ((uint32_t)bx >= (uint32_t)bw || (uint32_t)by >= (uint32_t)bh) {
 			continue; /* outside the bitmap: no fill */
 		}
-		uint32_t s0 = bd->pixels[(size_t)by * (size_t)bw + (size_t)bx];
+		uint32_t s0 = r->packed ? Packed_at(&r->from, bx, by) : bd->pixels[(size_t)by * (size_t)bw + (size_t)bx];
 		if (bd->transparent && (s0 >> 24) == 0) {
 			s0 = 0; /* as getPixel32 reads it */
 		}
@@ -605,8 +663,7 @@ static bool gradient_rect(const BitmapData *target, const Number *pts, uint32_t 
 		Number px = (vert ? xa : xa + i) + 0.5, py = (vert ? y0 + i : y0) + 0.5;
 		/* in gradient_span's order of operations: the same doubles, the same ramp index */
 		Number sx = inv[0] * px + inv[2] * py + inv[4], sy = inv[1] * px + inv[3] * py + inv[5];
-		Number t = (bi[0] * sx + bi[2] * sy + bi[4] + 819.2) / 1638.4;
-		out[i] = ramp_at(ramp, (int32_t)(unit01(t) * 255 + 0.5));
+		out[i] = ramp_at(ramp, (int32_t)(gradient_at(f, bi[0] * sx + bi[2] * sy + bi[4], 0) * 255 + 0.5));
 	}
 	*colors = out;
 	return true;
@@ -671,13 +728,14 @@ typedef struct Path {
 	Number minY, maxY;
 	Fill f;
 	Number m[6], inv[6], ct[8];
+	Number few[12]; /* pts of a short path: no malloc */
 } Path;
 
 static bool read_path(Path *p, As3List *ptsList, As3List *fillList, As3List *mList, As3List *ctList)
 {
-	memset(p, 0, sizeof *p);
+	memset(p, 0, offsetof(Path, few));
 	uint32_t count = ptsList->length;
-	p->pts = malloc(sizeof(Number) * (count + 1));
+	p->pts = count <= sizeof p->few / sizeof p->few[0] ? p->few : malloc(sizeof(Number) * (count + 1));
 	if (p->pts == NULL) {
 		return false;
 	}
@@ -703,9 +761,12 @@ static bool read_path(Path *p, As3List *ptsList, As3List *fillList, As3List *mLi
 		f->bitmap = (b.tag == ANY_T_RAW || b.tag == ANY_T_OBJ) ? (const BitmapData *)b.u.p : NULL;
 		Any rep = List_get(fillList, 3);
 		f->repeat = rep.tag == ANY_T_UNDEF ? true : any_to_bool(rep); /* beginBitmapFill's default: true */
+		f->smooth = (fillList->length == 5 || fillList->length == 8) && any_to_bool(List_get(fillList, 4));
 		Number fm[6];
 		matrix_of(any_to_obj(List_get(fillList, 2)), fm);
+		f->bitmap = BitmapData_smallFill(f->bitmap, fm);
 		invert(fm, f->fi);
+		f->tilted = fill_plane(fillList, f->plane);
 	} else {
 		f->kind = !strcmp(kind, "radial") ? FILL_RADIAL : FILL_LINEAR;
 		const As3List *colors = any_to_obj(List_get(fillList, 1)), *alphas = any_to_obj(List_get(fillList, 2)),
@@ -725,6 +786,11 @@ static bool read_path(Path *p, As3List *ptsList, As3List *fillList, As3List *mLi
 		Number fm[6];
 		matrix_of(any_to_obj(List_get(fillList, 4)), fm);
 		invert(fm, f->fi);
+		if (fillList->length >= 8) {
+			f->spread = (int)num_at(fillList, 5);
+			f->focal = num_at(fillList, 6);
+			f->linearRGB = any_to_bool(List_get(fillList, 7));
+		}
 	}
 	matrix_of(mList, p->m);
 	invert(p->m, p->inv);
@@ -738,7 +804,9 @@ static void free_path(Path *p)
 	free(p->f.colors);
 	free(p->f.alphas);
 	free(p->f.ratios);
-	free(p->pts);
+	if (p->pts != p->few) {
+		free(p->pts);
+	}
 }
 
 /* the path is one axis-aligned rectangle (drawRect: 4 corners, maybe the first again) */
@@ -770,33 +838,502 @@ BitmapData *GraphicsRaster_maskLayer(BitmapData *target, int32_t w, int32_t h)
 	return Gpu_maskLayer(target, w, h);
 }
 
+Number GraphicsRaster_shownScale(void)
+{
+	return Gpu_shownScale;
+}
+
+void GraphicsRaster_maskDone(BitmapData *layer)
+{
+	Gpu_maskDone(layer);
+}
+
+BitmapData *GraphicsRaster_filterLayer(BitmapData *target, int32_t w, int32_t h)
+{
+	return Gpu_filterLayer(target, w, h);
+}
+
+bool GraphicsRaster_filterAttach(BitmapData *owner, BitmapData *s1, BitmapData *s2)
+{
+	return Gpu_filterAttach(owner, s1, s2);
+}
+
+void GraphicsRaster_filterDone(BitmapData *owner)
+{
+	Gpu_filterDone(owner);
+}
+
+void GraphicsRaster_filterFree(BitmapData *bd)
+{
+	Gpu_filterFree(bd);
+}
+
+void GraphicsRaster_filterSource(BitmapData *bd)
+{
+	Gpu_filterSource(bd);
+}
+
+BitmapData *GraphicsRaster_smallOf(BitmapData *target)
+{
+	return BitmapData_smallOf(target);
+}
+
+void GraphicsRaster_smallDrawn(BitmapData *target)
+{
+	target->gen++;
+}
+
+static int32_t sheetX, sheetY; /* where the last sheetPart is */
+bool GraphicsRaster_sheets(BitmapData *target)
+{
+	return BitmapData_inParts(target);
+}
+
+BitmapData *GraphicsRaster_sheetPart(BitmapData *target, Number l, Number t, Number r, Number b)
+{
+	return BitmapData_sheetPart(target, l, t, r, b, &sheetX, &sheetY);
+}
+
+int32_t GraphicsRaster_sheetX(void)
+{
+	return sheetX;
+}
+
+int32_t GraphicsRaster_sheetY(void)
+{
+	return sheetY;
+}
+
+bool GraphicsRaster_sheetBack(BitmapData *target, BitmapData *part, int32_t x, int32_t y)
+{
+	return BitmapData_sheetBack(target, part, x, y, true);
+}
+
+bool GraphicsRaster_sheetStrip(BitmapData *target, BitmapData *part, int32_t x, int32_t y)
+{
+	return BitmapData_sheetBack(target, part, x, y, false);
+}
+
+void GraphicsRaster_measured(BitmapData *bd)
+{
+	if (bd != NULL) {
+		bd->measured = true;
+	}
+}
+
 void GraphicsRaster_stageBitmap(BitmapData *bd)
 {
 	Gpu_stageBitmap(bd);
 }
 
-static uint32_t crossings(const Number *pts, uint32_t count, Number cy, Number *xs)
+/* FLASH_NO_HITBOX=1: another number each time, so nothing measured is kept (to compare) */
+uint32_t GraphicsRaster_displayStamp(void)
 {
-	uint32_t nx = 0;
-	/* the edges of every subpath, each closed */
-	uint32_t s = 0;
-	while (s < count) {
-		uint32_t e = s;
-		while (e < count && !isnan(pts[e]))
-			e += 2;
-		uint32_t n = (e - s) / 2;
-		for (uint32_t k = 0; k < n; k++) {
-			Number ax = pts[s + k * 2], ay = pts[s + k * 2 + 1];
-			uint32_t j = (k + 1) % n;
-			Number bx = pts[s + j * 2], by = pts[s + j * 2 + 1];
-			if ((ay <= cy && by > cy) || (by <= cy && ay > cy)) {
-				xs[nx++] = ax + (cy - ay) / (by - ay) * (bx - ax);
+#if !defined(__3DS__)
+	static int off = -1;
+	if (off < 0) {
+		off = getenv("FLASH_NO_HITBOX") != NULL;
+	}
+	if (off) {
+		as3_shown(NULL);
+	}
+#endif
+	as3_shownRead = as3_displayStamp;
+	return as3_displayStamp;
+}
+
+As3Object *GraphicsRaster_shownAt(uint32_t stamp)
+{
+	return (As3Object *)(~as3_shownLog[stamp % AS3_SHOWN_LOG] & ~(uintptr_t)1);
+}
+
+uint32_t GraphicsRaster_shownKept(void)
+{
+	return AS3_SHOWN_LOG;
+}
+
+int32_t GraphicsRaster_shownKind(uint32_t stamp)
+{
+	const uintptr_t p = ~as3_shownLog[stamp % AS3_SHOWN_LOG];
+	return p == 0 ? 0 : p == AS3_SHOWN_GONE ? 3 : (p & 1) != 0 ? 2 : 1;
+}
+
+void GraphicsRaster_shownChildren(const void *container)
+{
+	as3_shown_in(container);
+}
+
+/* THE OUTLINE OF A CONTAINER'S CONTENT (DisplayObjectContainer.addBounds): corners of everything in it, in its own space, x and y in turn
+   in a list of plain Numbers. The box of a set of points through any matrix is the box of the points at its rim, so with many of them only
+   their convex hull is kept: the answer is the same one, whatever turns or scales the container */
+As3List *GraphicsRaster_pointsNew(void)
+{
+	As3List *l = List_newNums();
+	l->compact = 2; /* doubles from the start: the functions here write the items themselves */
+	return l;
+}
+
+void GraphicsRaster_pointsClear(As3List *points)
+{
+	points->length = 0;
+}
+
+static Number *points_more(As3List *to, uint32_t numbers)
+{
+	const uint32_t at = to->length;
+	list_reserve_to(to, at + numbers, false);
+	to->length = at + numbers;
+	return (Number *)(void *)to->items + at;
+}
+
+void GraphicsRaster_pointsAdd(As3List *to, const As3List *from, Number a, Number b, Number c, Number d, Number tx, Number ty)
+{
+	const uint32_t n = from->length;
+	Number *out = points_more(to, n);
+	const Number *in = (const Number *)(const void *)from->items;
+	for (uint32_t i = 0; i + 1 < n; i += 2) {
+		out[i] = a * in[i] + c * in[i + 1] + tx;
+		out[i + 1] = b * in[i] + d * in[i + 1] + ty;
+	}
+}
+
+void GraphicsRaster_pointsCorners(As3List *to, Number l, Number t, Number r, Number bo, Number a, Number b, Number c, Number d, Number tx, Number ty)
+{
+	Number *p = points_more(to, 8);
+	p[0] = a * l + c * t + tx, p[1] = b * l + d * t + ty;
+	p[2] = a * r + c * t + tx, p[3] = b * r + d * t + ty;
+	p[4] = a * l + c * bo + tx, p[5] = b * l + d * bo + ty;
+	p[6] = a * r + c * bo + tx, p[7] = b * r + d * bo + ty;
+}
+
+typedef struct { Number x, y; } HullPoint;
+static int hull_order(const void *a, const void *b)
+{
+	const HullPoint *p = a, *q = b;
+	return p->x != q->x ? (p->x < q->x ? -1 : 1) : p->y != q->y ? (p->y < q->y ? -1 : 1) : 0;
+}
+
+static bool hull_turns(const HullPoint *o, const HullPoint *a, const HullPoint *b)
+{
+	return (a->x - o->x) * (b->y - o->y) - (a->y - o->y) * (b->x - o->x) > 0;
+}
+
+/* MOST POINTS LIE FAR INSIDE and are left out before the rest is put in order: those within the polygon of the outermost points in eight
+   directions. One look at each, instead of ten comparisons through a function: Alter asks for the boxes of its 19 sections of up to
+   1085 points in every frame, something moves in each, and ordering them was a third of the frame (Azahar, 2026-12-24; check @few_points).
+   Returns how many are left, in their order. One on the rim or nearly on it stays */
+static uint32_t hull_inner(HullPoint *p, uint32_t n)
+{
+	enum { WAYS = 8 };
+	static const Number way[WAYS][2] = {{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}}; /* one turn */
+	HullPoint far[WAYS], rim[WAYS];
+	Number most[4], least[4];
+	uint32_t mostAt[4] = {0}, leastAt[4] = {0};
+	for (int k = 0; k < 4; k++) {
+		most[k] = least[k] = p[0].x * way[k][0] + p[0].y * way[k][1];
+	}
+	for (uint32_t i = 1; i < n; i++) {
+		const Number v[4] = {p[i].x, p[i].x + p[i].y, p[i].y, p[i].y - p[i].x};
+		for (int k = 0; k < 4; k++) {
+			if (v[k] > most[k]) {
+				most[k] = v[k], mostAt[k] = i;
+			} else if (v[k] < least[k]) {
+				least[k] = v[k], leastAt[k] = i;
 			}
 		}
-		s = e + 2;
 	}
-	qsort(xs, nx, sizeof *xs, by_number);
+	int sides = 0;
+	for (int k = 0; k < WAYS; k++) {
+		far[k] = p[k < 4 ? mostAt[k] : leastAt[k - 4]];
+		if (sides == 0 || far[k].x != rim[sides - 1].x || far[k].y != rim[sides - 1].y) {
+			rim[sides++] = far[k];
+		}
+	}
+	while (sides > 1 && rim[sides - 1].x == rim[0].x && rim[sides - 1].y == rim[0].y) {
+		sides--;
+	}
+	if (sides < 3) {
+		return n;
+	}
+	const Number across = (most[0] - least[0]) + (most[2] - least[2]), near = across * across * 1e-9; /* (what rounding may do) */
+	Number ex[WAYS], ey[WAYS], e0[WAYS]; /* ex * y - ey * x > e0: inside of this side */
+	for (int k = 0; k < sides; k++) {
+		const HullPoint *a = &rim[k], *b = &rim[k + 1 < sides ? k + 1 : 0];
+		ex[k] = b->x - a->x, ey[k] = b->y - a->y;
+		e0[k] = ex[k] * a->y - ey[k] * a->x + near;
+	}
+	uint32_t left = 0;
+	for (uint32_t i = 0; i < n; i++) {
+		int k = 0;
+		while (k < sides && ex[k] * p[i].y - ey[k] * p[i].x > e0[k]) {
+			k++;
+		}
+		if (k < sides) {
+			p[left++] = p[i];
+		}
+	}
+	return left;
+}
+
+void GraphicsRaster_pointsFew(As3List *points)
+{
+	enum { FEW = 24 }; /* so many are kept as they are */
+	uint32_t n = points->length / 2;
+	if (n <= FEW) {
+		return;
+	}
+	HullPoint *p = (HullPoint *)(void *)points->items;
+	for (uint32_t i = 0; i < n; i++) {
+		if (!isfinite(p[i].x) || !isfinite(p[i].y)) {
+			return; /* (nothing can be said about it: all are kept) */
+		}
+	}
+	n = hull_inner(p, n);
+	points->length = 2 * n;
+	if (n <= FEW) {
+		return;
+	}
+	HullPoint *h = malloc(sizeof *h * (2 * (size_t)n + 1));
+	if (h == NULL) {
+		return;
+	}
+	qsort(p, n, sizeof *p, hull_order);
+	uint32_t k = 0;
+	for (uint32_t i = 0; i < n; i++) { /* the lower rim */
+		while (k >= 2 && !hull_turns(&h[k - 2], &h[k - 1], &p[i])) {
+			k--;
+		}
+		h[k++] = p[i];
+	}
+	const uint32_t low = k + 1;
+	for (uint32_t i = n - 1; i-- > 0;) { /* the upper one */
+		while (k >= low && !hull_turns(&h[k - 2], &h[k - 1], &p[i])) {
+			k--;
+		}
+		h[k++] = p[i];
+	}
+	k = k > 1 ? k - 1 : k; /* (its last point is the first) */
+	memcpy(p, h, sizeof *p * k);
+	points->length = 2 * k;
+	free(h);
+}
+
+static Number pointsBox[4];
+bool GraphicsRaster_pointsBox(const As3List *points, Number a, Number b, Number c, Number d, Number tx, Number ty)
+{
+	const uint32_t n = points->length;
+	if (n < 2) {
+		return false;
+	}
+	const Number *in = (const Number *)(const void *)points->items;
+	Number l = a * in[0] + c * in[1] + tx, t = b * in[0] + d * in[1] + ty, r = l, bo = t;
+	bool none = l != l || t != t;
+	for (uint32_t i = 2; i + 1 < n; i += 2) {
+		const Number x = a * in[i] + c * in[i + 1] + tx, y = b * in[i] + d * in[i + 1] + ty;
+		l = x < l ? x : l, r = x > r ? x : r;
+		t = y < t ? y : t, bo = y > bo ? y : bo;
+		none |= x != x || y != y;
+	}
+	if (none) { /* a place that is no number: Math.min and Math.max as DisplayObject.accPoint has them */
+		l = r = a * in[0] + c * in[1] + tx, t = bo = b * in[0] + d * in[1] + ty;
+		for (uint32_t i = 2; i + 1 < n; i += 2) {
+			const Number x = a * in[i] + c * in[i + 1] + tx, y = b * in[i] + d * in[i + 1] + ty;
+			l = Math_min(l, x), r = Math_max(r, x), t = Math_min(t, y), bo = Math_max(bo, y);
+		}
+	}
+	pointsBox[0] = l, pointsBox[1] = t, pointsBox[2] = r, pointsBox[3] = bo;
+	return true;
+}
+
+Number GraphicsRaster_boxL(void) { return pointsBox[0]; }
+Number GraphicsRaster_boxT(void) { return pointsBox[1]; }
+Number GraphicsRaster_boxR(void) { return pointsBox[2]; }
+Number GraphicsRaster_boxB(void) { return pointsBox[3]; }
+
+/* WHERE A FILLED PATH'S EDGES CROSS THE MIDDLES OF ITS ROWS, one row after the other. Each row went through every edge of the
+   path and sorted what it found: 500 corners over 400 rows were 200,000 looks for a few crossings a row. Now an edge is looked
+   at in its own rows alone, and the edges of a row stay in the order that they had in the row above. The numbers are worked out
+   as before, so the pixels are the same (test @scan_edges). The idea, not the code, is that of FreeType's smooth rasterizer,
+   which sammycage/plutovg fills its paths with: each edge brings its cells to the rows, no row asks the edges. */
+typedef struct WalkEdge {
+	Number ax, ay, bx, by;
+	int32_t last, next; /* its last row; the next edge that begins in the same row (-1: none) */
+} WalkEdge;
+typedef struct WalkHere { /* an edge in the row of now */
+	Number x;
+	int32_t edge;
+} WalkHere;
+typedef struct Walk {
+	WalkEdge *edge;
+	WalkHere *here;
+	int32_t *begin; /* a row's first edge, from row y0 on */
+	Number *xs;     /* the row's crossings, in pairs */
+	int32_t y0, y1, n;
+	bool nonZero;
+} Walk;
+
+/* rows y0 to y1 of a path (a NaN pair in front: the non-zero rule). False: no memory; walk_end in any case */
+static bool walk_begin(Walk *w, const Number *pts, uint32_t count, int32_t y0, int32_t y1)
+{
+	memset(w, 0, sizeof *w);
+	w->y0 = y0, w->y1 = y1;
+	w->nonZero = count > 0 && isnan(pts[0]);
+	if (y1 < y0) {
+		return true;
+	}
+	const size_t rows = (size_t)(y1 - y0) + 1, most = count / 2 + 1;
+	w->edge = malloc(most * (sizeof *w->edge + sizeof *w->here + sizeof *w->xs) + 2 * sizeof *w->xs + rows * sizeof *w->begin);
+	if (w->edge == NULL) {
+		return false;
+	}
+	w->here = (WalkHere *)(w->edge + most);
+	w->xs = (Number *)(w->here + most);
+	w->begin = (int32_t *)(w->xs + most + 2);
+	for (size_t i = 0; i < rows; i++) {
+		w->begin[i] = -1;
+	}
+	int32_t made = 0;
+	/* the edges of every subpath, each closed */
+	for (uint32_t s = 0, e; s + 1 < count; s = e + 2) {
+		for (e = s; e + 1 < count && !isnan(pts[e]);) {
+			e += 2;
+		}
+		for (uint32_t k = s; k < e; k += 2) {
+			const uint32_t j = k + 2 < e ? k + 2 : s;
+			const Number ay = pts[k + 1], by = pts[j + 1];
+			if (!(ay < by || by < ay)) {
+				continue; /* level (or no number) */
+			}
+			/* the rows whose middle is at the upper end or below it, and above the lower end */
+			const Number from = fmax(ceil((ay < by ? ay : by) - 0.5), y0), to = fmin(ceil((ay < by ? by : ay) - 0.5) - 1, y1);
+			if (!(from <= to)) {
+				continue;
+			}
+			const int32_t row = (int32_t)from - y0;
+			w->edge[made] = (WalkEdge){pts[k], ay, pts[j], by, (int32_t)to, w->begin[row]};
+			w->begin[row] = made++;
+		}
+	}
+	return true;
+}
+
+/* the next row's crossings from left to right (call it for every row from y0 on): xs in pairs, the pixels between two are inside */
+static uint32_t walk_row(Walk *w, int32_t y)
+{
+	const Number cy = y + 0.5;
+	int32_t n = 0;
+	for (int32_t i = 0; i < w->n; i++) {
+		if (w->edge[w->here[i].edge].last >= y) {
+			w->here[n++].edge = w->here[i].edge;
+		}
+	}
+	for (int32_t e = w->begin[y - w->y0]; e >= 0; e = w->edge[e].next) {
+		w->here[n++].edge = e;
+	}
+	w->n = n;
+	for (int32_t i = 0; i < n; i++) {
+		const int32_t at = w->here[i].edge;
+		const WalkEdge *e = &w->edge[at];
+		const Number x = e->ax + (cy - e->ay) / (e->by - e->ay) * (e->bx - e->ax);
+		int32_t k = i;
+		while (k > 0 && w->here[k - 1].x > x) {
+			w->here[k] = w->here[k - 1], k--;
+		}
+		w->here[k].x = x, w->here[k].edge = at;
+	}
+	uint32_t nx = 0;
+	int round = 0;
+	for (int32_t i = 0; i < n; i++) {
+		if (w->nonZero) { /* the ends of what some subpath goes round more often one way than the other */
+			const WalkEdge *e = &w->edge[w->here[i].edge];
+			const int was = round;
+			round += e->by > e->ay ? 1 : -1;
+			if ((was == 0) == (round == 0)) {
+				continue;
+			}
+		}
+		w->xs[nx++] = w->here[i].x;
+	}
 	return nx;
+}
+
+static void walk_end(Walk *w)
+{
+	free(w->edge);
+}
+
+/* The runs of equal rows of a filled path. REMEMBERED: each translucent shape is asked about (GraphicsRaster_recordable)
+   and then drawn, and many stand where they stood in the last frame: working the rows out each time was the largest single
+   piece of Super Mario 63's frame (6 %, Azahar 2026-12-22). The key is all that the runs come from: the points in target
+   pixels and the target's size. More than RUNS_MOST rectangles: not drawn this way (n = -1), remembered too */
+#define RUNS_MOST 48
+#define RUNS_POINTS 192
+typedef struct ShapeRuns {
+	int32_t width, height;
+	uint32_t count, hash;
+	int n;
+	struct Span { int x, y, w, h; } at[RUNS_MOST];
+	Number pts[RUNS_POINTS];
+} ShapeRuns;
+uint32_t GraphicsRaster_runsWorked; /* how many times they were worked out (@gfx_stroke_tiles) */
+
+static void runs_work(ShapeRuns *r, const Path *path)
+{
+	Walk walk;
+	GraphicsRaster_runsWorked++;
+	r->n = 0;
+	int y0 = (int)ceil(path->minY - 0.5), y1 = (int)as3_floor(path->maxY - 0.5);
+	if (y0 < 0) { y0 = 0; }
+	if (y1 >= r->height) { y1 = r->height - 1; }
+	if (!walk_begin(&walk, path->pts, path->count, y0, y1)) {
+		r->n = -1;
+	}
+	const Number *xs = walk.xs;
+	for (int y = y0; r->n >= 0 && y <= y1; y++) {
+		uint32_t nx = walk_row(&walk, y);
+		for (uint32_t i = 0; i + 1 < nx; i += 2) {
+			int a = (int)ceil(xs[i] - 0.5), b = (int)ceil(xs[i + 1] - 0.5) - 1;
+			if (a < 0) { a = 0; }
+			if (b >= r->width) { b = r->width - 1; }
+			if (a > b) { continue; }
+			int w = b - a + 1;
+			struct Span *last = r->n ? &r->at[r->n - 1] : NULL;
+			if (last != NULL && last->x == a && last->w == w && last->y + last->h == y) {
+				last->h++;
+			} else {
+				if (r->n == RUNS_MOST) {
+					r->n = -1;
+					break;
+				}
+				r->at[r->n++] = (struct Span){a, y, w, 1};
+			}
+		}
+	}
+	walk_end(&walk);
+}
+
+static const ShapeRuns *runs_of(const BitmapData *target, const Path *path)
+{
+	static AS3_PLAIN ShapeRuns kept[16];
+	static uint32_t next;
+	size_t bytes = path->count * sizeof *path->pts;
+	uint32_t hash = 2166136261u;
+	const uint32_t *words = (const uint32_t *)path->pts;
+	for (size_t i = 0; i < bytes / 4; i++) {
+		hash = (hash ^ words[i]) * 16777619u;
+	}
+	for (int i = 0; i < 16; i++) {
+		ShapeRuns *r = &kept[i];
+		if (r->hash == hash && r->count == path->count && r->width == target->width && r->height == target->height &&
+			memcmp(r->pts, path->pts, bytes) == 0) {
+			return r;
+		}
+	}
+	ShapeRuns *r = &kept[next++ % 16];
+	r->hash = hash, r->count = path->count, r->width = target->width, r->height = target->height;
+	memcpy(r->pts, path->pts, bytes);
+	runs_work(r, path);
+	return r;
 }
 
 /* Coalesce equal runs of a translucent solid into blended GPU rectangles.
@@ -804,7 +1341,7 @@ static uint32_t crossings(const Number *pts, uint32_t count, Number cy, Number *
    recording anything so a complex path can still use the CPU layer. */
 static bool blended_runs(BitmapData *target, const Path *path, bool draw)
 {
-	if (path->f.kind != FILL_SOLID || path->count < 6 || path->count > 192 ||
+	if (path->f.kind != FILL_SOLID || path->count < 6 || path->count > RUNS_POINTS ||
 		(path->count & 1) || !Gpu_records(target) || target->height > 1024) {
 		return false;
 	}
@@ -817,31 +1354,13 @@ static bool blended_runs(BitmapData *target, const Path *path, bool draw)
 			return false;
 		}
 	}
-	struct Span { int x, y, w, h; } runs[48];
-	Number xs[98];
-	int nr = 0;
-	int y0 = (int)ceil(path->minY - 0.5), y1 = (int)as3_floor(path->maxY - 0.5);
-	if (y0 < 0) { y0 = 0; }
-	if (y1 >= target->height) { y1 = target->height - 1; }
-	for (int y = y0; y <= y1; y++) {
-		uint32_t nx = crossings(path->pts, path->count, y + 0.5, xs);
-		for (uint32_t i = 0; i + 1 < nx; i += 2) {
-			int a = (int)ceil(xs[i] - 0.5), b = (int)ceil(xs[i + 1] - 0.5) - 1;
-			if (a < 0) { a = 0; }
-			if (b >= target->width) { b = target->width - 1; }
-			if (a > b) { continue; }
-			int w = b - a + 1;
-			if (nr && runs[nr - 1].x == a && runs[nr - 1].w == w && runs[nr - 1].y + runs[nr - 1].h == y) {
-				runs[nr - 1].h++;
-			} else {
-				if (nr == 48) { return false; }
-				runs[nr++] = (struct Span){a, y, w, 1};
-			}
-		}
+	const ShapeRuns *runs = runs_of(target, path);
+	if (runs->n < 0) {
+		return false;
 	}
 	if (draw) {
-		for (int i = 0; i < nr; i++) {
-			struct Span r = runs[i];
+		for (int i = 0; i < runs->n; i++) {
+			struct Span r = runs->at[i];
 			Gpu_fillBlend(target, Rectangle_new(r.x, r.y, r.w, r.h), color);
 		}
 	}
@@ -853,6 +1372,37 @@ static bool blended_runs(BitmapData *target, const Path *path, bool draw)
    2026-12-18, the CPU's scan lines cannot do 640x450 pixels a frame at 27 fps). With a recorded target the triangle is one GPU
    command (Gpu_triangle) and the target's own pixels are not written. The corners are the path's points (target pixels);
    the bitmap is read through the fill's matrix, from the corners' target -> bitmap coordinates. draw false: only asks. */
+static bool triangle_map(const Number bi[6], const Number inv[6], Number m[6]);
+
+/* Graphics.beginBitmapFill: the plane of shifts of the face that is drawn now goes behind the fill's parts (flash.h Stereo_face) */
+void GraphicsRaster_face(As3List *fill)
+{
+	float plane[3];
+	if (Stereo_faceNow(plane)) {
+		for (int i = 0; i < 3; i++) {
+			List_push(fill, any_num(plane[i]));
+		}
+	}
+}
+static bool fill_plane(const As3List *fill, Number plane[3])
+{
+	if (fill->length < 7) {
+		return false;
+	}
+	for (int i = 0; i < 3; i++) {
+		plane[i] = List_getNum(fill, (int32_t)fill->length - 3 + i);
+	}
+	return true;
+}
+/* the plane in the target's pixels (inv: target -> shape) */
+static void plane_to_target(const Number p[3], const Number inv[6], float tilt[3])
+{
+	tilt[0] = (float)(p[0] * inv[0] + p[1] * inv[1]), tilt[1] = (float)(p[0] * inv[2] + p[1] * inv[3]);
+	tilt[2] = (float)(p[0] * inv[4] + p[1] * inv[5] + p[2]);
+	if (!isfinite(tilt[0]) || !isfinite(tilt[1]) || !isfinite(tilt[2])) {
+		tilt[0] = tilt[1] = tilt[2] = 0;
+	}
+}
 static bool bitmap_triangle(BitmapData *target, const Path *p, bool draw)
 {
 	const Fill *f = &p->f;
@@ -872,8 +1422,21 @@ static bool bitmap_triangle(BitmapData *target, const Path *p, bool draw)
 	if (p->ct[4] != 0 || p->ct[5] != 0 || p->ct[6] != 0 || p->ct[7] != 0) {
 		return false; /* offsets are not a tint */
 	}
+	Number m[6];
+	if (!triangle_map(f->fi, p->inv, m)) {
+		return false;
+	}
+	float tilt[3];
+	if (f->tilted) {
+		plane_to_target(f->plane, p->inv, tilt);
+	}
+	return Gpu_triangle(target, f->bitmap, p->pts, m, p->ct, !f->repeat, f->tilted ? tilt : NULL, draw);
+}
+
+/* bitmap pixel -> target pixel (m) of a bitmap fill: bi: shape -> bitmap, inv: target -> shape. False: not usable */
+static bool triangle_map(const Number bi[6], const Number inv[6], Number m[6])
+{
 	/* target pixel -> bitmap pixel, as bitmap_run_init builds it */
-	const Number *bi = f->fi, *inv = p->inv;
 	Number to[6] = {bi[0] * inv[0] + bi[2] * inv[1], bi[1] * inv[0] + bi[3] * inv[1], bi[0] * inv[2] + bi[2] * inv[3],
 		bi[1] * inv[2] + bi[3] * inv[3], bi[0] * inv[4] + bi[2] * inv[5] + bi[4], bi[1] * inv[4] + bi[3] * inv[5] + bi[5]};
 	for (int i = 0; i < 6; i++)
@@ -883,10 +1446,154 @@ static bool bitmap_triangle(BitmapData *target, const Path *p, bool draw)
 	if (!(fabs(to[0] * to[3] - to[1] * to[2]) > 1e-12)) {
 		return false; /* flat: the bitmap is not a picture of the target */
 	}
-	Number m[6];
 	invert(to, m);
-	return Gpu_triangle(target, f->bitmap, p->pts, m, p->ct, !f->repeat, draw);
+	return true;
 }
+
+/* A RECTANGLE FILLED WITH A BITMAP, upright and with nothing of it beyond the bitmap when the fill repeats: one picture
+   (BitmapData.draw with a clip), not pixels. Time 4 Cat composes its frame in a 640x480 bitmap and shows it with
+   beginBitmapFill, drawRect: every pixel of it was written by the CPU at every frame, and the bitmap itself stayed on the
+   CPU as well, for nothing the GPU knew showed it (219 ms a frame in Azahar, 2026-12-23; T: @gfx_bitmap_rect).
+   draw false: only asks. */
+static bool bitmap_rect(BitmapData *target, const Path *p, bool draw)
+{
+	const Fill *f = &p->f;
+	if (f->kind != FILL_BITMAP || f->bitmap == NULL || f->tilted || !Gpu_records(target) || f->bitmap == target || !is_rect(p->pts, p->count)) {
+		return false;
+	}
+	if (p->ct[4] != 0 || p->ct[5] != 0 || p->ct[6] != 0 || p->ct[7] != 0) {
+		return false; /* (as the triangles) */
+	}
+	Number m[6];
+	if (!triangle_map(f->fi, p->inv, m) || fabs(m[1]) > 1e-9 || fabs(m[2]) > 1e-9 || !(m[0] > 0) || !(m[3] > 0)) {
+		return false;
+	}
+	Number x0 = fmin(p->pts[0], p->pts[4]), x1 = fmax(p->pts[0], p->pts[4]);
+	Number y0 = fmin(p->pts[1], p->pts[5]), y1 = fmax(p->pts[1], p->pts[5]);
+	/* the bitmap's own rectangle in the target */
+	Number bx1 = m[4] + m[0] * f->bitmap->width, by1 = m[5] + m[3] * f->bitmap->height;
+	const Number near = 1e-3;
+	if (f->repeat && (x0 < m[4] - near || y0 < m[5] - near || x1 > bx1 + near || y1 > by1 + near)) {
+		return false; /* it is there more than once */
+	}
+	if (!draw) {
+		return true;
+	}
+	Matrix to = {m[0], 0, 0, m[3], m[4], m[5]};
+	ColorTransform tint = {.redMultiplier = p->ct[0], .greenMultiplier = p->ct[1], .blueMultiplier = p->ct[2], .alphaMultiplier = p->ct[3]};
+	bool plain = p->ct[0] == 1 && p->ct[1] == 1 && p->ct[2] == 1 && p->ct[3] == 1;
+	/* the pixels whose middle is inside, as the scan lines count them */
+	Number cx0 = ceil(x0 - 0.5), cy0 = ceil(y0 - 0.5);
+	Rectangle clip = Rectangle_new(cx0, cy0, ceil(x1 - 0.5) - cx0, ceil(y1 - 0.5) - cy0);
+	bool whole = x0 <= m[4] + near && y0 <= m[5] + near && x1 >= bx1 - near && y1 >= by1 - near;
+	if (whole || (clip.width > 0 && clip.height > 0)) {
+		BitmapData_draw(target, (BitmapData *)f->bitmap, &to, plain ? NULL : &tint, NULL, whole ? NULL : &clip, f->smooth);
+	}
+	return true;
+}
+
+/* A translucent rectangle of one colour: one blended command. Time 4 Cat's fade between two screens is a white rectangle over the
+   stage with another alpha at every frame: a layer of 640x480 filled on the CPU and uploaded each time, 270 to 530 ms
+   (Azahar, 2026-12-23; T: @gfx_bitmap_rect). draw false: only asks. */
+static bool blended_rect(BitmapData *target, const Path *p, bool draw)
+{
+	if (p->f.kind != FILL_SOLID || !Gpu_records(target) || !is_rect(p->pts, p->count)) {
+		return false;
+	}
+	uint32_t color = argb(p->f.rgb, p->f.alpha, p->ct);
+	if ((color >> 24) == 255) {
+		return false; /* rect_fill: a fillRect */
+	}
+	/* the pixels whose middle is inside, as the scan lines count them, on the target */
+	Number x0 = fmax(ceil(fmin(p->pts[0], p->pts[4]) - 0.5), 0), x1 = fmin(ceil(fmax(p->pts[0], p->pts[4]) - 0.5), target->width);
+	Number y0 = fmax(ceil(fmin(p->pts[1], p->pts[5]) - 0.5), 0), y1 = fmin(ceil(fmax(p->pts[1], p->pts[5]) - 0.5), target->height);
+	if (draw && (color >> 24) != 0 && x1 > x0 && y1 > y0) {
+		Gpu_fillBlend(target, Rectangle_new(x0, y0, x1 - x0, y1 - y0), color);
+	}
+	return true;
+}
+
+/* GraphicsRaster.triangles (tools/as2c/lib_native): A WHOLE SCENE OF TEXTURED TRIANGLES. When every path of a Graphics is a
+   triangle of a bitmap fill that the GPU takes (bitmap_triangle), all of them are recorded here and the answer is true;
+   else nothing is drawn. Asked path by path and then drawn path by path in AS3, each time with its lists read and its
+   numbers worked out again, Big Pixel Racing's title (1000 faces) took 129 ms a frame and a race 9 of the 24 (Azahar,
+   2026-12-22). The numbers are the same ones in the same order: the picture is the same (@gfx_triangle_scene) */
+bool GraphicsRaster_triangles(BitmapData *target, As3List *paths, As3List *mList, As3List *ctList)
+{
+	static GpuTriangle *scene; /* kept: grown to the largest scene */
+	static uint32_t room;
+	if (target == NULL || paths == NULL || mList == NULL || ctList == NULL || paths->length == 0 || !Gpu_records(target)) {
+		return false;
+	}
+	Number m[6], inv[6], ct[8];
+	matrix_of(mList, m);
+	invert(m, inv);
+	for (int i = 0; i < 8; i++) {
+		ct[i] = List_getNum(ctList, i);
+	}
+	if (!isfinite(ct[0]) || !isfinite(ct[1]) || !isfinite(ct[2]) || !isfinite(ct[3]) || ct[4] != 0 || ct[5] != 0 || ct[6] != 0 || ct[7] != 0) {
+		return false; /* offsets are not a tint */
+	}
+	uint32_t made = 0;
+	for (uint32_t p = 0; p < paths->length; p++) {
+		const As3List *path = any_to_obj(List_get(paths, (int32_t)p));
+		if (path == NULL || !any_is_null(List_get(path, 1))) {
+			return false;
+		}
+		const As3List *fill = any_to_obj(List_get(path, 0)), *at = any_to_obj(List_get(path, 2));
+		if (fill == NULL) {
+			continue; /* neither filled nor stroked: draws nothing */
+		}
+		if (at == NULL || (at->length != 6 && at->length != 8)) {
+			return false;
+		}
+		const char *kind = any_to_str(List_get(fill, 0));
+		if (kind == NULL || strcmp(kind, "bitmap") != 0) {
+			return false;
+		}
+		Number v[8];
+		for (uint32_t i = 0; i + 1 < at->length; i += 2) {
+			Number x = List_getNum(at, (int32_t)i), y = List_getNum(at, (int32_t)i + 1);
+			v[i] = m[0] * x + m[2] * y + m[4], v[i + 1] = m[1] * x + m[3] * y + m[5];
+		}
+		if (at->length == 8 && (v[6] != v[0] || v[7] != v[1])) {
+			return false;
+		}
+		Any b = List_get(fill, 1), rep = List_get(fill, 3);
+		const BitmapData *bitmap = (b.tag == ANY_T_RAW || b.tag == ANY_T_OBJ) ? (const BitmapData *)b.u.p : NULL;
+		const As3List *fmList = any_to_obj(List_get(fill, 2));
+		bool repeat = rep.tag == ANY_T_UNDEF ? true : any_to_bool(rep);
+		Number fm[6], fi[6], map[6];
+		if (bitmap == NULL || fmList == NULL) {
+			return false;
+		}
+		matrix_of(fmList, fm);
+		bitmap = BitmapData_smallFill(bitmap, fm);
+		invert(fm, fi);
+		if (made == room) {
+			uint32_t more = room == 0 ? 128 : room * 2;
+			GpuTriangle *grown = realloc(scene, more * sizeof *grown);
+			if (grown == NULL) {
+				return false;
+			}
+			scene = grown, room = more;
+		}
+		if (!triangle_map(fi, inv, map) || !Gpu_triangleAsk(target, bitmap, v, map, !repeat, &scene[made])) {
+			return false;
+		}
+		Number plane[3];
+		if (fill_plane(fill, plane)) {
+			plane_to_target(plane, inv, scene[made].tilt);
+		}
+		made++;
+	}
+	for (uint32_t i = 0; i < made; i++) {
+		Gpu_triangleDraw(target, &scene[i], ct);
+	}
+	return true;
+}
+
+#include "raster_polygons.h"
 
 /* the scan lines of a path that is a bitmap fill, a solid colour or a gradient (GraphicsRaster_fillPolygon, after the cases the
    GPU or rect_fill take) */
@@ -900,14 +1607,24 @@ static void scan_fill(BitmapData *target, const Path *path)
 	int32_t y0 = (int32_t)ceil(minY - 0.5), y1 = (int32_t)as3_floor(maxY - 0.5);
 	if (y0 < 0) { y0 = 0; }
 	if (y1 > target->height - 1) { y1 = target->height - 1; }
-	Number *xs = malloc(sizeof(Number) * (count / 2 + 2));
+	Walk walk;
+	const bool walks = walk_begin(&walk, pts, count, y0, y1);
+	const Number *xs = walk.xs;
 	uint32_t solid = f.kind == FILL_SOLID ? argb(f.rgb, f.alpha, ct) : 0;
 	Ramp own, *ramp = ramp_of(&own, &f, ct);
 	BitmapRun run;
 	bitmap_run_init(&run, target, &f, inv, ct);
-	for (int32_t y = y0; xs != NULL && y <= y1; y++) {
+	/* (a recorded target may take a single pixel as a command: plot alone) */
+	const bool spans = f.kind == FILL_SOLID && (solid >> 24) != 0 && (solid >> 24) != 255 && target->pixels != NULL && !Gpu_records(target);
+	if (spans && minY <= maxY) {
+		const uint32_t before = target->gen;
+		BITMAP_WRITTEN(target);
+		target->solid = false;
+		BitmapData_changedIn(target, before, 0, 0, 0, 0); /* (no pixel yet: GraphicsRaster_fillPolygon tells the whole path's box) */
+	}
+	for (int32_t y = y0; walks && y <= y1; y++) {
 		Number cy = y + 0.5;
-		uint32_t nx = crossings(pts, count, cy, xs);
+		uint32_t nx = walk_row(&walk, y);
 		for (uint32_t q = 0; q + 1 < nx; q += 2) {
 			int32_t xa = (int32_t)ceil(xs[q] - 0.5), xb = (int32_t)ceil(xs[q + 1] - 0.5) - 1;
 			if (xa < 0) { xa = 0; }
@@ -915,6 +1632,10 @@ static void scan_fill(BitmapData *target, const Path *path)
 			if (f.kind == FILL_SOLID) {
 				if ((solid >> 24) == 255 && xb >= xa) {
 					BitmapData_fillRect(target, Rectangle_new(xa, y, xb - xa + 1, 1), solid);
+					continue;
+				}
+				if (spans && xa <= xb) {
+					blend_span(target, y, xa, xb, solid);
 					continue;
 				}
 				for (int32_t x = xa; x <= xb; x++)
@@ -937,7 +1658,7 @@ static void scan_fill(BitmapData *target, const Path *path)
 		BITMAP_WRITTEN(target);
 		target->solid = false;
 	}
-	free(xs);
+	walk_end(&walk);
 }
 
 /* the triangle of a GPUCMD_TRI on the CPU (the reference player of the PC, flash/gpu.c play_one): corners v in dst's pixels, src
@@ -974,10 +1695,10 @@ bool GraphicsRaster_recordable(BitmapData *target, As3List *ptsList, As3List *fi
 	if (!read_path(&p, ptsList, fillList, mList, ctList)) {
 		return false;
 	}
-	bool ok = blended_runs(target, &p, false) || bitmap_triangle(target, &p, false);
+	bool ok = blended_runs(target, &p, false) || bitmap_triangle(target, &p, false) || bitmap_rect(target, &p, false) || blended_rect(target, &p, false);
 	if (is_rect(p.pts, p.count)) {
 		if (p.f.kind == FILL_SOLID) {
-			ok = (argb(p.f.rgb, p.f.alpha, p.ct) >> 24) == 255; /* rect_fill: one fillRect */
+			ok = true; /* an opaque one: rect_fill, one fillRect */
 		} else if (p.f.kind == FILL_LINEAR && Gpu_gradientStripRoom()) {
 			int32_t x, y, w, h;
 			bool vertical;
@@ -1084,7 +1805,8 @@ void GraphicsRaster_fillPolygon(BitmapData *target, As3List *ptsList, As3List *f
 	if (!read_path(&path, ptsList, fillList, mList, ctList)) {
 		return;
 	}
-	if (blended_runs(target, &path, true) || bitmap_triangle(target, &path, true)) {
+	if (blended_runs(target, &path, true) || bitmap_triangle(target, &path, true) || bitmap_rect(target, &path, true) ||
+		blended_rect(target, &path, true)) {
 		free_path(&path);
 		return;
 	}
@@ -1121,6 +1843,17 @@ void GraphicsRaster_fillPolygon(BitmapData *target, As3List *ptsList, As3List *f
 	}
 	if (grRect) {
 		target->recGen += target->gen - gen0;
+	}
+	if (target->gen != gen0 && path.minY <= path.maxY) {
+		Number x0 = INFINITY, x1 = -INFINITY;
+		for (uint32_t i = 0; i + 1 < count; i += 2) {
+			x0 = pts[i] < x0 ? pts[i] : x0, x1 = pts[i] > x1 ? pts[i] : x1;
+		}
+		const Number w = target->width, h = target->height;
+		if (x0 <= x1) {
+			BitmapData_changedIn(target, gen0, (int32_t)fmax(0, fmin(x0 - 1, w)), (int32_t)fmax(0, fmin(path.minY - 1, h)),
+				(int32_t)fmax(0, fmin(x1 + 2, w)), (int32_t)fmax(0, fmin(path.maxY + 2, h)));
+		}
 	}
 	free(grColors);
 	free_path(&path);

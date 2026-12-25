@@ -5,27 +5,39 @@ uint32_t Log_MAX_LOG_LINES = 200;
 
 static const GameVT Log_gvt = {
 	.DisplayObject_contentRect = (void *)Sprite_contentRect,
-	.DisplayObject_contentBox = (void *)DisplayObject_contentBox,
+	.DisplayObject_contentBox = (void *)Sprite_contentBox,
+	.DisplayObject_solidRect = (void *)Sprite_solidRect,
 	.DisplayObject_renderContent = (void *)Sprite_renderContent,
+	.DisplayObject_sigOf = (void *)Sprite_sigOf,
 	.FlxWindow_destroy = (void *)Log_destroy,
 	.FlxWindow_updateSize = (void *)Log_updateSize,
-	.DisplayObject_sigOf = (void *)Sprite_sigOf,
+	.DisplayObject_dropPictures = (void *)DisplayObject_dropPictures,
 	.EventDispatcher_addEventListener = (void *)DisplayObject_addEventListener,
 	.EventDispatcher_removeEventListener = (void *)DisplayObject_removeEventListener,
+	.DisplayObject_renderLayered = (void *)DisplayObjectContainer_renderLayered,
 	.EventDispatcher_eventParent = (void *)DisplayObject_eventParent,
 	.DisplayObject_addBounds = (void *)DisplayObjectContainer_addBounds,
+	.DisplayObject_addPoints = (void *)DisplayObjectContainer_addPoints,
 	.DisplayObject_get_width = (void *)DisplayObject_get_width,
 	.DisplayObject_set_width = (void *)DisplayObject_set_width,
 	.DisplayObject_get_height = (void *)DisplayObject_get_height,
 	.DisplayObject_set_height = (void *)DisplayObject_set_height,
 	.DisplayObject_contentHitTest = (void *)Sprite_contentHitTest,
 	.DisplayObject_hitTestLocal = (void *)DisplayObjectContainer_hitTestLocal,
-	.DisplayObject_hitTestPoint = (void *)DisplayObjectContainer_hitTestPoint,
+	.DisplayObject_hitTestPoint = (void *)DisplayObject_hitTestPoint,
+	.DisplayObject_underChildren = (void *)DisplayObjectContainer_underChildren,
+	.DisplayObject_mouseHitTest = (void *)DisplayObject_mouseHitTest,
+	.DisplayObject_staticText = (void *)DisplayObject_staticText,
 	.DisplayObject_renderTree = (void *)DisplayObjectContainer_renderTree,
 	.DisplayObject_contentCacheKey = (void *)Sprite_contentCacheKey,
 	.DisplayObject_pixelContent = (void *)Sprite_pixelContent,
 	.DisplayObject_contentRecordable = (void *)Sprite_contentRecordable,
+	.DisplayObject_contentDrawn = (void *)Sprite_contentDrawn,
+	.DisplayObject_contentPolygons = (void *)Sprite_contentPolygons,
 	.DisplayObject_drawContent = (void *)Sprite_drawContent,
+	.DisplayObject_filterReach = (void *)DisplayObjectContainer_filterReach,
+	.InteractiveObject_tabByItself = (void *)Sprite_tabByItself,
+	.EventDispatcher_dispatchEvent = (void *)EventDispatcher_dispatchEvent,
 	.EventDispatcher_holdsMethodsWeakly = (void *)EventDispatcher_holdsMethodsWeakly,
 	.IEventDispatcher_addEventListener = (void *)DisplayObject_addEventListener,
 	.IEventDispatcher_removeEventListener = (void *)DisplayObject_removeEventListener,
@@ -42,21 +54,29 @@ static const As3GcRef Log_gcRefs[] = {
 	{(uint16_t)offsetof(Log, _parent), 0},
 	{(uint16_t)offsetof(Log, loadedBy), 0},
 	{(uint16_t)offsetof(Log, blendMode), 0},
-	{(uint16_t)offsetof(Log, filters), 0},
+	{(uint16_t)offsetof(Log, ownFilters), 0},
 	{(uint16_t)offsetof(Log, scrollRect), 0},
 	{(uint16_t)offsetof(Log, opaqueBackground), 1},
 	{(uint16_t)offsetof(Log, accessibilityProperties), 1},
 	{(uint16_t)offsetof(Log, scale9Grid), 0},
 	{(uint16_t)offsetof(Log, _clipBd), 0},
 	{(uint16_t)offsetof(Log, _filterBd), 0},
+	{(uint16_t)offsetof(Log, _filterSrcBd), 0},
+	{(uint16_t)offsetof(Log, _filterLocBd), 0},
 	{(uint16_t)offsetof(Log, _cacheBd), 0},
 	{(uint16_t)offsetof(Log, _ct), 0},
+	{(uint16_t)offsetof(Log, _hitBox), 0},
+	{(uint16_t)offsetof(Log, holder), 0},
 	{(uint16_t)offsetof(Log, focusRect), 1},
 	{(uint16_t)offsetof(Log, contextMenu), 1},
+	{(uint16_t)offsetof(Log, accessibilityImplementation), 0},
 	{(uint16_t)offsetof(Log, _children), 0},
+	{(uint16_t)offsetof(Log, _outline), 0},
+	{(uint16_t)offsetof(Log, _still), 0},
 	{(uint16_t)offsetof(Log, hitArea), 0},
-	{(uint16_t)offsetof(Log, soundTransform), 1},
+	{(uint16_t)offsetof(Log, _soundTransform), 0},
 	{(uint16_t)offsetof(Log, _graphics), 0},
+	{(uint16_t)offsetof(Log, _dropTarget), 0},
 	{(uint16_t)offsetof(Log, minSize), 0},
 	{(uint16_t)offsetof(Log, maxSize), 0},
 	{(uint16_t)offsetof(Log, _bounds), 0},
@@ -73,7 +93,8 @@ const As3Class Log_class = {
 	"Log", &FlxWindow_class, NULL,
 	.gvt = &Log_gvt,
 	.gcRefs = Log_gcRefs,
-	.gcRefCount = 34,
+	.gcRefCount = 42,
+	.qualified = "org.flixel.system.debug::Log",
 };
 
 Log *Log_new(const char *Title, Number Width, Number Height, bool Resizable, Rectangle *Bounds, uint32_t BGColor, uint32_t TopColor)
@@ -108,8 +129,8 @@ void Log_ctor(Log *self, const char *Title, Number Width, Number Height, bool Re
 	TextFormat *_t2;
 	SUPER(FlxWindow_ctor((FlxWindow *)self, Title, Width, Height, Resizable, Bounds, BGColor, TopColor));
 	AS3_STORE_FIELD(TextField *, self, self->_text, TextField_new());
-	AS3_NN(TextField *, self->_text)->x = 2;
-	AS3_NN(TextField *, self->_text)->y = 15;
+	as3_shown_num(&AS3_NN(TextField *, self->_text)->x, offsetof(TextField, x), 2);
+	as3_shown_num(&AS3_NN(TextField *, self->_text)->y, offsetof(TextField, y), 15);
 	TextField_set_multiline(self->_text, true);
 	TextField_set_wordWrap(self->_text, true);
 	AS3_NN(TextField *, self->_text)->selectable = true;

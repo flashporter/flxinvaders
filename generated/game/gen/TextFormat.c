@@ -26,6 +26,7 @@ const As3Class TextFormat_class = {
 	"TextFormat", NULL, NULL,
 	.gcRefs = TextFormat_gcRefs,
 	.gcRefCount = 19,
+	.qualified = "flash.text::TextFormat",
 };
 
 TextFormat *TextFormat_new(const char *font, Any size, Any color, Any bold, Any italic, Any underline, const char *url, const char *target, const char *align, Any leftMargin, Any rightMargin, Any indent, Any leading)
@@ -54,6 +55,22 @@ void TextFormat_ctor(TextFormat *self, const char *font, Any size, Any color, An
 	AS3_STORE_WB_ANY(self->leading, leading);
 }
 
+/* a text field keeps whole numbers, a half goes to the even one (Flash Player 32, T_TextFormatWhole: 12.7 was drawn as 12) */
+int32_t TextFormat_whole(Any v)
+{
+	Number n = NAN;
+	Number down = NAN;
+	Number part = NAN;
+	if (any_is_int(v)) {
+		return AS3_INT(any_to_num(v));
+	}
+	n = any_to_num(v);
+	down = as3_floor(n);
+	part = (n - down);
+	return AS3_INT((((part > 0.5) || (((part == 0.5) && (as3_mod(down, 2) != 0)))) ? (down + 1) : down));
+	return 0;
+}
+
 /* the set properties of f over this one (TextField.setTextFormat / defaultTextFormat) */
 void TextFormat_mergeFrom(TextFormat *self, TextFormat *f)
 {
@@ -62,7 +79,7 @@ void TextFormat_mergeFrom(TextFormat *self, TextFormat *f)
 		AS3_STORE_FIELD(const char *, self, self->font, AS3_NN(TextFormat *, f)->font);
 	}
 	if (!any_is_null(AS3_NN(TextFormat *, f)->size)) {
-		AS3_STORE_WB_ANY(self->size, AS3_NN(TextFormat *, f)->size);
+		AS3_STORE_WB_ANY(self->size, any_num(Math_max(1, TextFormat_whole(AS3_NN(TextFormat *, f)->size))));
 	}
 	if (!any_is_null(AS3_NN(TextFormat *, f)->color)) {
 		AS3_STORE_WB_ANY(self->color, AS3_NN(TextFormat *, f)->color);
@@ -86,16 +103,16 @@ void TextFormat_mergeFrom(TextFormat *self, TextFormat *f)
 		AS3_STORE_FIELD(const char *, self, self->align, AS3_NN(TextFormat *, f)->align);
 	}
 	if (!any_is_null(AS3_NN(TextFormat *, f)->leftMargin)) {
-		AS3_STORE_WB_ANY(self->leftMargin, AS3_NN(TextFormat *, f)->leftMargin);
+		AS3_STORE_WB_ANY(self->leftMargin, any_num(TextFormat_whole(AS3_NN(TextFormat *, f)->leftMargin)));
 	}
 	if (!any_is_null(AS3_NN(TextFormat *, f)->rightMargin)) {
-		AS3_STORE_WB_ANY(self->rightMargin, AS3_NN(TextFormat *, f)->rightMargin);
+		AS3_STORE_WB_ANY(self->rightMargin, any_num(TextFormat_whole(AS3_NN(TextFormat *, f)->rightMargin)));
 	}
 	if (!any_is_null(AS3_NN(TextFormat *, f)->indent)) {
-		AS3_STORE_WB_ANY(self->indent, AS3_NN(TextFormat *, f)->indent);
+		AS3_STORE_WB_ANY(self->indent, any_num(TextFormat_whole(AS3_NN(TextFormat *, f)->indent)));
 	}
 	if (!any_is_null(AS3_NN(TextFormat *, f)->leading)) {
-		AS3_STORE_WB_ANY(self->leading, AS3_NN(TextFormat *, f)->leading);
+		AS3_STORE_WB_ANY(self->leading, any_num(TextFormat_whole(AS3_NN(TextFormat *, f)->leading)));
 	}
 	if (!any_is_null(AS3_NN(TextFormat *, f)->letterSpacing)) {
 		AS3_STORE_WB_ANY(self->letterSpacing, AS3_NN(TextFormat *, f)->letterSpacing);
@@ -104,7 +121,7 @@ void TextFormat_mergeFrom(TextFormat *self, TextFormat *f)
 		AS3_STORE_WB_ANY(self->kerning, AS3_NN(TextFormat *, f)->kerning);
 	}
 	if (!any_is_null(AS3_NN(TextFormat *, f)->blockIndent)) {
-		AS3_STORE_WB_ANY(self->blockIndent, AS3_NN(TextFormat *, f)->blockIndent);
+		AS3_STORE_WB_ANY(self->blockIndent, any_num(TextFormat_whole(AS3_NN(TextFormat *, f)->blockIndent)));
 	}
 	if (!any_is_null(AS3_NN(TextFormat *, f)->bullet)) {
 		AS3_STORE_WB_ANY(self->bullet, AS3_NN(TextFormat *, f)->bullet);

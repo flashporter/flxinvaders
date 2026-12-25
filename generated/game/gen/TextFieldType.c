@@ -8,6 +8,7 @@ const As3Class TextFieldType_class = {
 	"TextFieldType", NULL, (void *(*)(void))TextFieldType_new,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "flash.text::TextFieldType",
 };
 
 TextFieldType *TextFieldType_new(void)

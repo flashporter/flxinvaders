@@ -5,6 +5,7 @@ const As3Class GraphicsSolidFill_class = {
 	"GraphicsSolidFill", NULL, NULL,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "flash.display::GraphicsSolidFill",
 };
 
 GraphicsSolidFill *GraphicsSolidFill_new(uint32_t color, Number alpha)

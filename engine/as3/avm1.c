@@ -1,4 +1,5 @@
 #include "avm1.h"
+#include <ctype.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -18,6 +19,7 @@ typedef struct Avm1Func {
 	const unsigned char *code;
 	uint32_t length;
 	Any scope;
+	Any baseClip; /* Avm1.baseClip when it was made */
 	Any regs[4];
 	const Avm1Param *staticParams;
 	int staticParamCount;
@@ -35,7 +37,12 @@ typedef struct Avm1Func {
 /* a movie clip's timeline: its frames' action blocks (C arrays that stay) */
 typedef struct Avm1Timeline {
 	int count, current, displayed;
-	bool playing, removedChildren, hasClipMask;
+	bool playing, removedChildren, hasClipMask, looked; /* (looked: look_ahead since the last jump) */
+	int likely; /* the frame it stood on when tell_likely saw it */
+	bool placed; /* its first frame's children stand there, its scripts have not run (place_first) */
+	bool waits;  /* placed with its parent's first frame: its load event and its scripts run when the parent's do (clip_start) */
+	bool kidsWait; /* some of its children wait so */
+	bool construct; /* the class of registerClass has not run yet: it does once the first frame's children are there */
 	bool alive, hasEnterEvent, hasOnEnterFrame, hasActiveChild, subtreeActive;
 	struct Avm1Timeline *parent;
 	As3List *kidList;
@@ -57,9 +64,12 @@ typedef struct Avm1Timeline {
 		int voice;
 	} voices[16];
 	int voiceCount;
+	struct Avm1Loaded *from; /* the loaded SWF it is of (avm1_load.inc); NULL: the game's own */
 } Avm1Timeline;
 
 static Avm1 *activeVm = NULL;
+
+#include "avm1_number.inc"
 int Avm1_swfVersion = 0;
 static void activate_up(Avm1Timeline *t);
 static void timeline_set_playing(Avm1Timeline *t, bool play);
@@ -83,14 +93,31 @@ void Avm1Clip_setTimeline(Any clip, int frameCount, const int32_t *frameFirst,
 void Avm1Clip_gotoAndPlay(Avm1 *vm, Any clip, int frame);
 static Avm1Timeline *timeline_of(Any clip);
 static int frame_of(Avm1Timeline *t, Any v);
+static Any avm1_saved_form(Any v);
 static void remove_child(Avm1 *vm, Any clip);
 static void run_block(Avm1 *vm, Any clip, const unsigned char *code, uint32_t length);
 static void run_frame(Avm1 *vm, Any clip, Avm1Timeline *t);
 static void run_init_block(Avm1 *vm, Any clip, Avm1Timeline *t, int32_t b);
 static Any clip_duplicate(Avm1 *vm, Any thisArg, int argc, const Any *args);
 static void goto_run_frame(Avm1 *vm, Any clip, Avm1Timeline *t);
+static void fade_start(Avm1 *vm, const Avm1SoundEvent *ev, int voice);
 static void drain_actions(Avm1 *vm);
+static Any object_registerClass(Avm1 *vm, Any thisArg, int argc, const Any *args);
+static void drain_inits(Avm1 *vm);
+static void queue_init_block(Avm1 *vm, Any clip, Avm1Timeline *t, int32_t b);
 static const char PROTO[] = "__proto__";
+typedef struct Avm1Loaded Avm1Loaded;
+static Avm1Loaded *movie_enter(Avm1 *vm, Avm1Loaded *to);
+static Any picture_of(Avm1 *vm, int id);
+static void clip_timeline_of(Any clip, const struct Avm1ClipData *data);
+static int sound_of(Avm1 *vm, const char *name, int id);
+static void clip_tell_url(const Avm1 *vm, Any clip);
+static Any loader_loadClip(Avm1 *vm, Any thisArg, int argc, const Any *args);
+static Any loader_unloadClip(Avm1 *vm, Any thisArg, int argc, const Any *args);
+static Any loader_getProgress(Avm1 *vm, Any thisArg, int argc, const Any *args);
+static Any clip_loadMovie(Avm1 *vm, Any thisArg, int argc, const Any *args);
+static Any clip_unloadMovie(Avm1 *vm, Any thisArg, int argc, const Any *args);
+static Any clip_loadNow(Avm1 *vm, Any thisArg, int argc, const Any *args);
 #define WITH "@avm1with"
 #define DONT_ENUM "@dontEnum" /* the members ASSetPropFlags hid from for-in (true) or showed (false) */
 #define DISPLAY "@display"
@@ -132,25 +159,26 @@ static const char *fmt_prefix_int(char *out, size_t outCap, const char *prefix, 
 	return out;
 }
 
+/* A clip's "@depth" is what getDepth gives: a place of the timeline is 16384 below the SWF's number, so all of the timeline is
+   below what a script puts at 0 and above, and they never take each other's place */
+#define PLACED_DEPTH (-16384)
+
 static const char *depth_key_str(int depth, char buf[16], bool *isStatic)
 {
-	if ((unsigned)depth < 512u) {
-		static char cache[512][6];
+	bool placed = depth < 0;
+	int index = placed ? depth - PLACED_DEPTH : depth;
+	if ((unsigned)index < 512u) {
+		static char cache[2][512][8];
 		static bool ready = false;
 		if (!ready) {
 			for (int i = 0; i < 512; i++) {
-				int v = i;
-				int len = v >= 100 ? 3 : v >= 10 ? 2 : 1;
-				cache[i][len] = 0;
-				for (int p = len - 1; p >= 0; p--) {
-					cache[i][p] = (char)('0' + (v % 10));
-					v /= 10;
-				}
+				fmt_prefix_int(cache[0][i], sizeof cache[0][i], "", i);
+				fmt_prefix_int(cache[1][i], sizeof cache[1][i], "", i + PLACED_DEPTH);
 			}
 			ready = true;
 		}
 		*isStatic = true;
-		return cache[depth];
+		return cache[placed][index];
 	}
 	*isStatic = false;
 	return fmt_prefix_int(buf, 16, "", depth);
@@ -187,8 +215,9 @@ typedef struct Avm1Prof {
 } Avm1Prof;
 
 static Avm1Prof *activeProf;
-static bool avm1_everXml = false;
+bool avm1_everXml = false;
 static bool avm1_everText = false;
+static bool avm1_everProperty = false; /* Object.addProperty was called */
 
 static uint32_t prof_find_or_add(Avm1Prof *p, const unsigned char *code, uint32_t length, const char *name)
 {
@@ -356,6 +385,7 @@ void Avm1_profReport(const Avm1 *vm, void *file)
 typedef struct ClipProperty {
 	const char *key, *field;
 	bool percent;
+	const char *kept; /* where the clip keeps the percent a script gave (scale_percent) */
 	As3DynSite read, write;
 } ClipProperty;
 
@@ -365,10 +395,10 @@ static ClipProperty *display_property(const char *name)
 		return NULL;
 	}
 	static ClipProperty fields[] = {
-		{"_x", "x", false}, {"_y", "y", false},
-		{"_xscale", "scaleX", true}, {"_yscale", "scaleY", true},
-		{"_alpha", "alpha", true}, {"_visible", "visible", false},
-		{"_rotation", "rotation", false}, {"_width", "width", false}, {"_height", "height", false}
+		{"_x", "x", false, NULL}, {"_y", "y", false, NULL},
+		{"_xscale", "scaleX", true, "@xscale"}, {"_yscale", "scaleY", true, "@yscale"},
+		{"_alpha", "alpha", true, NULL}, {"_visible", "visible", false, NULL},
+		{"_rotation", "rotation", false, NULL}, {"_width", "width", false, NULL}, {"_height", "height", false, NULL}
 	};
 	for (unsigned i = 0; i < sizeof fields / sizeof fields[0]; i++) {
 		if (name[1] == fields[i].key[1] && strcmp(name, fields[i].key) == 0) {
@@ -380,6 +410,41 @@ static ClipProperty *display_property(const char *name)
 
 static bool own_member(const As3Dict *d, const char *name, Any *out);
 
+enum { /* As3Dict.clipMarks. They were names in the clip ("@placement", "@byScript", "@skewed"), looked up at every write of _x: Super Mario 63's
+          scripts took 8 % longer (Azahar, 64 MB, 2026-12-25) */
+	CLIP_PLACED = 1,    /* the timeline placed it */
+	CLIP_BY_SCRIPT = 2,
+	CLIP_SKEWED = 4,    /* its matrix is no scale and rotation */
+	CLIP_PERCENT = 8    /* it keeps the percent of a scale (scale_percent) */
+};
+
+/* _xscale of a clip whose scaleX is `scale`: the very percent a script gave while that is still its scale. 29 / 100 * 100 is
+   28.999999999999996: Math.floor(clip._xscale) was 28, and _xscale == 29 false. (Idea: IsaacRecomp's DisplayObject::cacheSR)
+   A clip that was given only percents that read back by themselves keeps none (scale_keep) */
+static Number scale_percent(const As3Dict *clip, const ClipProperty *dp, Number scale)
+{
+	Any kept = dp->kept != NULL && (clip->clipMarks & CLIP_PERCENT) != 0 ? Dict_gets(clip, dp->kept) : ANY_UNDEF;
+	return kept.tag == ANY_T_NUM && kept.u.n / 100 == scale ? kept.u.n : scale * 100;
+}
+
+static void scale_keep(As3Dict *clip, const ClipProperty *dp, Number percent)
+{
+	if ((clip->clipMarks & CLIP_PERCENT) != 0 || percent / 100 * 100 != percent) {
+		clip->clipMarks |= CLIP_PERCENT;
+		Dict_set(clip, any_str(dp->kept), any_num(percent));
+	}
+}
+
+static bool is_bitmap(Any v);
+static Any bitmap_get(Any bitmap, const char *name);
+static bool shown_get(Any clip, const char *name, Any *out);
+static bool shown_set(Any clip, const char *name, Any value);
+static bool flash_method(Any object, const char *name, int argc, const Any *args, Any *out);
+static bool text_method(Any tf, const char *name, int argc, const Any *args, Any *out);
+static void flash_globals(Avm1 *vm);
+static void drag_start(Any clip, bool lock, const Any *box);
+static void drag_stop(Any clip);
+
 static Any display_of(Any clip)
 {
 	Any d;
@@ -388,6 +453,19 @@ static Any display_of(Any clip)
 
 /* the AS2 path of a clip: _level0, then ".name" for each child */
 static Any obj_get(Any object, const char *name);
+
+/* A clip that a script has moved, scaled, turned or faded is the script's from then on: the timeline's later tags for it no longer
+   change its place or its colour (Flash; Ruffle: transformed_by_script), until it leaves the timeline. So does one whose colour
+   alone was set (Color, Transform.colorTransform): played in Flash Player 32, 2026-12-24. _visible takes nothing over. */
+static bool avm1_placing = false; /* apply_place writes the timeline's own values */
+
+static void taken_by_script(Any clip)
+{
+	if (!avm1_placing && is_dict(clip) && (((As3Dict *)clip.u.p)->clipMarks & CLIP_PLACED) != 0) {
+		((As3Dict *)clip.u.p)->clipMarks |= CLIP_BY_SCRIPT;
+	}
+}
+
 static bool call_value(Avm1 *vm, Any fn, Any thisArg, int argc, const Any *args, Any *out);
 static Any avm1_to_primitive(Any object, int hint);
 static const char *target_path(Any clip)
@@ -399,6 +477,18 @@ static const char *target_path(Any clip)
 	const char *pn = target_path(parent);
 	const char *n = any_to_str(obj_get(clip, "_name"));
 	return AS3_CAT(pn, ".", n != NULL ? n : "");
+}
+
+/* a clip's _target, Flash's slash form: "/" for the root, then "/name" for each child */
+static const char *slash_path(Any clip)
+{
+	Any parent = obj_get(clip, "_parent");
+	if (parent.tag != ANY_T_OBJ) {
+		return as3_strdup("/");
+	}
+	const char *pn = slash_path(parent);
+	const char *n = any_to_str(obj_get(clip, "_name"));
+	return AS3_CAT(strcmp(pn, "/") == 0 ? "" : pn, "/", n != NULL ? n : "");
 }
 
 static uint16_t rd16(const unsigned char *p)
@@ -499,8 +589,132 @@ static bool own_member(const As3Dict *d, const char *name, Any *out)
 	return Dict_tryGet(d, name, out, hint);
 }
 
+Any Avm1_displayOf(Any clip)
+{
+	return display_of(clip);
+}
+
+Any Avm1_ownerOf(Any root, const char *name)
+{
+	As3List *clips = List_new();
+	List_push(clips, root);
+	for (int32_t i = 0; i < clips->length; i++) { /* (it grows: the children after their parents) */
+		Any clip = LIST_AT(clips, i), kids;
+		if (!is_dict(clip)) {
+			continue;
+		}
+		if (Dict_has(clip.u.p, name)) {
+			return clip;
+		}
+		if (own_member(clip.u.p, "@childlist", &kids) && kids.tag == ANY_T_OBJ) {
+			const As3List *list = kids.u.p;
+			for (int32_t k = 0; k < list->length; k++) {
+				List_push(clips, LIST_AT(list, k));
+			}
+		}
+	}
+	return ANY_UNDEF;
+}
+
+/* Sound.position and Sound.duration, in milliseconds. A sound that ended stands at its end. */
+static bool sound_time(As3Dict *d, const char *name, Any *out)
+{
+	bool position = name[0] == 'p' && strcmp(name, "position") == 0;
+	if (!position && !(name[0] == 'd' && strcmp(name, "duration") == 0)) {
+		return false;
+	}
+	Any id = Dict_gets(d, "@soundId");
+	if (id.tag != ANY_T_NUM || Dict_has(d, name)) {
+		return false;
+	}
+	const Avm1Sound *sound = activeVm != NULL ? activeVm->sound : NULL;
+	int voice = (int)any_to_num(Dict_gets(d, "@voice"));
+	if (position && voice >= 0) {
+		*out = any_num(sound != NULL && sound->position != NULL ? sound->position(voice) : 0);
+		return true;
+	}
+	Any length = Dict_gets(d, "@length");
+	*out = position && !any_to_bool(Dict_gets(d, "@ended")) ? any_num(0) : length;
+	return true;
+}
+
+/* Object.addProperty (`function get x()` of an ActionScript 2 class): the object's PROPS has name -> [get, set, vm]. They are looked
+   for after the plain members, which is where a name that is not found goes anyway: a movie without them pays one test there.
+   ADAPTATION: a plain member further up the prototypes hides a property nearer to the object */
+#define PROPS "@props"
+
+static As3List *property_of(Any object, const char *name)
+{
+	int guard = 0;
+	for (; is_dict(object) && guard++ < 1000; object = dict_proto(object.u.p)) {
+		Any props, p;
+		if (Dict_tryGet(object.u.p, PROPS, &props, &(uint32_t){0}) && is_dict(props) &&
+			Dict_tryGet(props.u.p, name, &p, &(uint32_t){0}) && p.tag == ANY_T_OBJ) {
+			return p.u.p;
+		}
+	}
+	return NULL;
+}
+
+static bool property_get(Any object, const char *name, Any *out)
+{
+	As3List *p = property_of(object, name);
+	if (p == NULL) {
+		return false;
+	}
+	*out = ANY_UNDEF;
+	if (LIST_AT(p, 0).tag == ANY_T_OBJ && !call_value(LIST_AT(p, 2).u.p, LIST_AT(p, 0), object, 0, NULL, out)) {
+		*out = ANY_UNDEF;
+	}
+	return true;
+}
+
+static bool property_set(Any object, const char *name, Any value)
+{
+	As3List *p = Dict_has(object.u.p, name) ? NULL : property_of(object, name);
+	Any out;
+	if (p == NULL) {
+		return false;
+	}
+	if (LIST_AT(p, 1).tag == ANY_T_OBJ) { /* (without a setter the value goes nowhere) */
+		call_value(LIST_AT(p, 2).u.p, LIST_AT(p, 1), object, 1, &value, &out);
+	}
+	return true;
+}
+
+/* a variable that no scope has: a property of the clip whose code runs */
+static bool property_variable(Avm1 *vm, const char *name, Any *out)
+{
+	int guard = 0;
+	for (Any o = any_obj(vm->scope); is_dict(o) && guard++ < 1000; o = dict_proto(o.u.p)) {
+		if (Dict_has(o.u.p, "@childlist")) {
+			return property_get(o, name, out);
+		}
+	}
+	return false;
+}
+
+static Any object_addProperty(Avm1 *vm, Any thisArg, int argc, const Any *args)
+{
+	const char *name = argc > 0 ? any_to_str(args[0]) : NULL;
+	if (!is_dict(thisArg) || name == NULL || name[0] == 0 || argc < 2) {
+		return any_bool(false);
+	}
+	Any props = Dict_gets(thisArg.u.p, PROPS);
+	if (!is_dict(props)) {
+		props = any_obj(Dict_new());
+		Dict_set(thisArg.u.p, any_str(PROPS), props);
+	}
+	Any p[] = {args[1], argc > 2 ? args[2] : ANY_NULL, any_raw(vm)};
+	Dict_set(props.u.p, any_str(name), any_obj(List_of(3, p)));
+	Dict_delete(thisArg.u.p, name); /* its plain member of that name is gone */
+	avm1_everProperty = true;
+	return any_bool(true);
+}
+
 static Any obj_get(Any object, const char *name)
 {
+	Any self = object;
 	if (activeProf != NULL && activeProf->currentIdx != UINT32_MAX) {
 		activeProf->bodies[activeProf->currentIdx].memberGets++;
 	}
@@ -513,11 +727,11 @@ static Any obj_get(Any object, const char *name)
 			ClipProperty *dp = display_property(name);
 			if (dp != NULL) { /* _x is the display object's x... */
 				Any v = dyn_get_site(&dp->read, AS3_SCOPE_ALL, disp, dp->field);
-				return dp->percent ? any_num(any_to_num(v) * 100) : v;
+				return dp->percent ? any_num(scale_percent(object.u.p, dp, any_to_num(v))) : v;
 			}
 		}
 		if (strcmp(name, "_target") == 0 && is_dict(object) && Dict_has(object.u.p, "_parent")) {
-			return any_str(target_path(object)); /* _level0.clip.child */
+			return any_str(slash_path(object)); /* /clip/child, as Flash gives it */
 		}
 	}
 	if (is_dict(object)) {
@@ -527,15 +741,9 @@ static Any obj_get(Any object, const char *name)
 				return dyn_get(tf, name);
 			}
 		}
-		if (name[0] == 'p' && strcmp(name, "position") == 0 && !Dict_has(object.u.p, "position")) {
-			Any v = Dict_gets(object.u.p, "@voice");
-			if (v.tag == ANY_T_NUM) {
-				int voice = (int)any_to_num(v);
-				if (voice >= 0 && activeVm != NULL && activeVm->sound != NULL && activeVm->sound->position != NULL) {
-					return any_num(activeVm->sound->position(voice));
-				}
-				return any_num(0);
-			}
+		Any time;
+		if (sound_time(object.u.p, name, &time)) {
+			return time;
 		}
 	}
 	if (object.tag == ANY_T_OBJ && ((const As3Object *)object.u.p)->klass == &As3Xml_class) {
@@ -562,11 +770,20 @@ static Any obj_get(Any object, const char *name)
 		}
 		object = dict_proto(d);
 	}
+	Any made;
+	if ((avm1_everProperty && is_dict(self) && property_get(self, name, &made)) || shown_get(self, name, &made)) {
+		return made;
+	}
+	if (is_bitmap(object)) {
+		return bitmap_get(object, name);
+	}
 	if (object.tag == ANY_T_OBJ) {
 		return dyn_get_in(AS3_SCOPE_ALL, object, name); /* an Array, a MovieClip... */
 	}
-	if (object.tag == ANY_T_CLASS && strcmp(name, "prototype") == 0) {
-		return dyn_get(object, name); /* Array.prototype: the object the class's instances find members in */
+	if (object.tag == ANY_T_CLASS) {
+		/* Array.prototype: the object the class's instances find members in; Number.MAX_VALUE, Math.PI:
+		   a constant set on the class */
+		return dyn_get(object, name);
 	}
 	return ANY_UNDEF;
 }
@@ -579,14 +796,49 @@ static void obj_set(Any object, const char *name, Any value)
 	Any disp = name[0] == '_' ? display_of(object) : ANY_UNDEF;
 	ClipProperty *dp = display_property(name);
 	if (disp.tag == ANY_T_OBJ && dp != NULL) { /* _x = 10 is x = 10 on the display object */
-		if (is_dict(object) && Dict_gets(object.u.p, "@skewed").tag == ANY_T_BOOL &&
+		/* undefined, null and what is no number leave the property as it is (Ruffle avm1 property_coerce_to_number).
+		   Super Mario 63's title shows courses without a player and computes the scale from the player's place: NaN,
+		   and the course vanished (2026-12-22) */
+		if (value.tag == ANY_T_UNDEF || value.tag == ANY_T_NULL || isnan(any_to_num(value))) {
+			return;
+		}
+		if (is_dict(object) && (((As3Dict *)object.u.p)->clipMarks & CLIP_SKEWED) != 0 &&
 			(strcmp(dp->key, "_xscale") == 0 || strcmp(dp->key, "_yscale") == 0 || strcmp(dp->key, "_rotation") == 0)) {
-			Dict_set(object.u.p, any_str("@skewed"), ANY_UNDEF);
+			((As3Dict *)object.u.p)->clipMarks &= (uint8_t)~CLIP_SKEWED;
 			if (strcmp(dp->key, "_rotation") != 0) {
 				dyn_callv(disp, "clearSkew", 0, NULL);
 			}
 		}
-		dyn_set_site(&dp->write, AS3_SCOPE_ALL, disp, dp->field, dp->percent ? any_num(any_to_num(value) / 100) : value);
+		/* Flash 32: undefined, null and NaN leave the property as it was; _x and _y keep whole twips
+		   (a value past the int range is the lowest one), _alpha keeps 1/256 steps, _visible is n != 0 */
+		if (value.tag == ANY_T_UNDEF || value.tag == ANY_T_NULL) {
+			return;
+		}
+		Number n = any_to_num(value);
+		if (n != n) {
+			return;
+		}
+		Any v;
+		if (dp->key[1] == 'x' || dp->key[1] == 'y') {
+			if (dp->key[2] == 0) {
+				Number tw = n * 20;
+				v = any_num((tw >= -2147483648.0 && tw < 2147483648.0 ? (Number)(int32_t)tw : -2147483648.0) / 20);
+			} else {
+				v = any_num(n / 100); /* _xscale, _yscale */
+				scale_keep(object.u.p, dp, n);
+			}
+		} else if (dp->key[1] == 'a') {
+			Number steps = n * 256 / 100;
+			v = any_num((steps >= -2147483648.0 && steps < 2147483648.0 ? (Number)(int32_t)steps : 0) / 256);
+		} else if (dp->key[1] == 'v') {
+			v = any_bool(n != 0);
+		} else {
+			v = dp->percent ? any_num(n / 100) : any_num(n);
+		}
+		dyn_set_site(&dp->write, AS3_SCOPE_ALL, disp, dp->field, v);
+		if (dp->key[1] != 'v') {
+			taken_by_script(object);
+		}
 		return;
 	}
 	Any tf = avm1_everText && is_dict(object) && text_property_name(name) ? Dict_gets(object.u.p, "@text") : ANY_UNDEF;
@@ -600,6 +852,9 @@ static void obj_set(Any object, const char *name, Any value)
 			Xml_setAttr(owner.u.p, name, any_String(value)); /* x.attributes.id = "7" is the node's */
 		}
 	}
+	if ((avm1_everProperty && is_dict(object) && property_set(object, name, value)) || shown_set(object, name, value)) {
+		return;
+	}
 	if (is_dict(object)) {
 		Dict_set(object.u.p, any_str(name), value);
 		note_prop_write(object.u.p, name);
@@ -610,6 +865,9 @@ static void obj_set(Any object, const char *name, Any value)
 
 static bool obj_has(Any object, const char *name)
 {
+	if (name[0] == '_' && display_property(name) != NULL && display_of(object).tag == ANY_T_OBJ) {
+		return true; /* with (clip) { _x = 5 }: a clip has its display properties */
+	}
 	int guard = 0;
 	while (is_dict(object) && guard++ < 1000) {
 		if (Dict_has(object.u.p, name)) {
@@ -645,6 +903,10 @@ static Any var_get1(Avm1 *vm, const char *name)
 		if (own_member(o.u.p, name, &own)) {
 			return own;
 		}
+	}
+	Any made;
+	if (avm1_everProperty && property_variable(vm, name, &made)) {
+		return made;
 	}
 	/* the global object ends every scope chain (Sound, Key, Object... are its properties) */
 	return obj_get(any_obj(vm->global), name);
@@ -760,9 +1022,14 @@ static Any object_construct(Avm1 *vm, Any thisArg, int argc, const Any *args)
 	return any_obj(o);
 }
 
+/* a movie clip, a button or a field as text is its path, "_level0.name" (as in the expected output of Shumway's samedepth.swf and
+   symbolclass.swf) */
 static Any object_toString(Avm1 *vm, Any thisArg, int argc, const Any *args)
 {
-	(void)vm, (void)thisArg, (void)argc, (void)args;
+	(void)vm, (void)argc, (void)args;
+	if (timeline_of(thisArg) != NULL || (display_of(thisArg).tag == ANY_T_OBJ && obj_get(thisArg, "_parent").tag == ANY_T_OBJ)) {
+		return any_str(target_path(thisArg));
+	}
 	return any_str("[object Object]");
 }
 
@@ -846,6 +1113,10 @@ static Any global_isNaN(Avm1 *vm, Any thisArg, int argc, const Any *args)
 }
 
 static Any global_ASSetPropFlags(Avm1 *vm, Any thisArg, int argc, const Any *args);
+static Any broadcaster_initialize(Avm1 *vm, Any thisArg, int argc, const Any *args);
+static Any broadcaster_broadcast(Avm1 *vm, Any thisArg, int argc, const Any *args);
+static Any broadcaster_add(Avm1 *vm, Any thisArg, int argc, const Any *args);
+static Any broadcaster_remove(Avm1 *vm, Any thisArg, int argc, const Any *args);
 
 static Any global_trace(Avm1 *vm, Any thisArg, int argc, const Any *args)
 {
@@ -875,7 +1146,9 @@ static Any sound_attach(Avm1 *vm, Any thisArg, int argc, const Any *args)
 		return ANY_UNDEF;
 	}
 	const char *n = any_to_str(args[0]);
-	Dict_set(thisArg.u.p, any_str("@soundId"), any_num(n != NULL ? vm->sound->load(n) : -1));
+	int id = n != NULL ? sound_of(vm, n, 0) : -1;
+	Dict_set(thisArg.u.p, any_str("@soundId"), any_num(id));
+	Dict_set(thisArg.u.p, any_str("@length"), id >= 0 ? any_num(vm->sound->length != NULL ? vm->sound->length(id) : 0) : ANY_UNDEF);
 	return ANY_UNDEF;
 }
 
@@ -917,6 +1190,8 @@ static Any sound_start(Avm1 *vm, Any thisArg, int argc, const Any *args)
 	Number pan = any_to_num(Dict_gets(thisArg.u.p, "@pan"));
 	int voice = vm->sound->play(id, offsetMs, loops, volume, pan);
 	Dict_set(thisArg.u.p, any_str("@voice"), any_num(voice));
+	/* ADAPTATION: a sound that got no voice counts as ended at once, so a game that waits for its end goes on */
+	Dict_set(thisArg.u.p, any_str("@ended"), any_bool(voice < 0));
 	if (voice >= 0 && vm->activeSounds != NULL) {
 		bool found = false;
 		for (uint32_t i = 0; i < vm->activeSounds->length; i++) {
@@ -946,6 +1221,24 @@ static Any sound_stop(Avm1 *vm, Any thisArg, int argc, const Any *args)
 	}
 	remove_active_sound(vm, thisArg);
 	return ANY_UNDEF;
+}
+
+/* StopSounds (stopAllSounds()): every sound of the movie, without an onSoundComplete */
+static void stop_all_sounds(Avm1 *vm)
+{
+	As3List *list = vm->activeSounds;
+	for (uint32_t i = 0; list != NULL && i < list->length; i++) {
+		Any item = LIST_AT(list, i);
+		if (item.tag == ANY_T_OBJ) {
+			Dict_set(item.u.p, any_str("@voice"), any_num(-1));
+		}
+	}
+	if (list != NULL) {
+		List_setLength(list, 0, ANY_UNDEF);
+	}
+	if (vm->sound != NULL && vm->sound->stop != NULL) {
+		vm->sound->stop(AVM1_ALL_VOICES);
+	}
 }
 
 static Any sound_setVolume(Avm1 *vm, Any thisArg, int argc, const Any *args)
@@ -1084,10 +1377,159 @@ static Any xml_cloneNode(Avm1 *vm, Any thisArg, int argc, const Any *args)
 	return x != NULL ? wrap_xml(vm, Xml_copy(x)) : ANY_UNDEF;
 }
 
+/* AS2 Color: the colour transform of a movie clip (Color.setTransform / setRGB), kept on the
+   display object (DisplayObject.ownColorTransform / setOwnColorTransform: [rMul, gMul, bMul, aMul,
+   rOff, gOff, bOff, aOff]). */
+static Any color_display(Avm1 *vm, Any thisArg)
+{
+	if (thisArg.tag != ANY_T_OBJ) {
+		return ANY_UNDEF;
+	}
+	Any target = Dict_gets(thisArg.u.p, "@colorTarget");
+	if (target.tag == ANY_T_STR && target.u.s != NULL) {
+		target = var_get(vm, target.u.s);
+	}
+	if (is_dict(target)) {
+		Any disp = display_of(target);
+		if (disp.tag == ANY_T_OBJ) {
+			return disp;
+		}
+	}
+	return target.tag == ANY_T_OBJ && !is_dict(target) ? target : ANY_UNDEF;
+}
+
+static Number color_input(Any o, const char *key, Number def)
+{
+	Any v = is_dict(o) ? obj_get(o, key) : ANY_UNDEF;
+	if (v.tag == ANY_T_UNDEF || v.tag == ANY_T_NULL) {
+		return def;
+	}
+	Number n = any_to_num(v);
+	return isnan(n) ? def : n;
+}
+
+static Any color_ctor(Avm1 *vm, Any thisArg, int argc, const Any *args)
+{
+	(void)vm;
+	if (thisArg.tag == ANY_T_OBJ) {
+		Dict_set(thisArg.u.p, any_str("@colorTarget"), argc > 0 ? args[0] : ANY_UNDEF);
+	}
+	return ANY_UNDEF;
+}
+
+/* the display object's eight colour transform numbers: RGB/alpha multipliers and RGB/alpha offsets. */
+static bool color_read(Avm1 *vm, Any thisArg, Number v[8])
+{
+	Any disp = color_display(vm, thisArg);
+	if (disp.tag != ANY_T_OBJ) {
+		return false;
+	}
+	Any cur = dyn_callv(disp, "ownColorTransform", 0, NULL);
+	if (cur.tag != ANY_T_OBJ || !as3_is_list_class(((As3Object *)cur.u.p)->klass) || ((As3List *)cur.u.p)->length < 8) {
+		return false;
+	}
+	for (int i = 0; i < 8; i++) {
+		v[i] = List_getNum(cur.u.p, i);
+	}
+	return true;
+}
+
+static bool color_apply(Avm1 *vm, Any thisArg, const Number v[8])
+{
+	Any disp = color_display(vm, thisArg);
+	if (disp.tag != ANY_T_OBJ) {
+		return false;
+	}
+	As3List *arr = List_new();
+	for (int i = 0; i < 8; i++) {
+		List_push(arr, any_num(v[i]));
+	}
+	Any arg = any_obj(arr);
+	Any unused = dyn_callv(disp, "setOwnColorTransform", 1, &arg);
+	(void)unused;
+	Any target = Dict_gets(thisArg.u.p, "@colorTarget");
+	taken_by_script(target.tag == ANY_T_STR && target.u.s != NULL ? var_get(vm, target.u.s) : target);
+	return true;
+}
+
+static Any color_setTransform(Avm1 *vm, Any thisArg, int argc, const Any *args)
+{
+	if (argc < 1) {
+		return ANY_UNDEF;
+	}
+	/* a term the object does not name keeps the clip's value */
+	static const char *const terms[8] = {"ra", "ga", "ba", "aa", "rb", "gb", "bb", "ab"};
+	Number v[8] = {1, 1, 1, 1, 0, 0, 0, 0};
+	color_read(vm, thisArg, v);
+	for (int i = 0; i < 8; i++) {
+		Number unit = i < 4 ? 100 : 1;
+		v[i] = color_input(args[0], terms[i], v[i] * unit) / unit;
+	}
+	color_apply(vm, thisArg, v);
+	return ANY_UNDEF;
+}
+
+static Any color_getTransform(Avm1 *vm, Any thisArg, int argc, const Any *args)
+{
+	(void)argc, (void)args;
+	As3Dict *d = Dict_new();
+	Dict_set(d, any_str(PROTO), any_obj(vm->objectProto));
+	Number v[8] = {1, 1, 1, 1, 0, 0, 0, 0};
+	color_read(vm, thisArg, v);
+	Dict_set(d, any_str("ra"), any_num(v[0] * 100));
+	Dict_set(d, any_str("ga"), any_num(v[1] * 100));
+	Dict_set(d, any_str("ba"), any_num(v[2] * 100));
+	Dict_set(d, any_str("aa"), any_num(v[3] * 100));
+	Dict_set(d, any_str("rb"), any_num(v[4]));
+	Dict_set(d, any_str("gb"), any_num(v[5]));
+	Dict_set(d, any_str("bb"), any_num(v[6]));
+	Dict_set(d, any_str("ab"), any_num(v[7]));
+	return any_obj(d);
+}
+
+static Any color_setRGB(Avm1 *vm, Any thisArg, int argc, const Any *args)
+{
+	if (argc < 1) {
+		return ANY_UNDEF;
+	}
+	uint32_t c = (uint32_t)any_to_num(args[0]) & 0xFFFFFFu;
+	Number v[8] = {0, 0, 0, 1, (Number)((c >> 16) & 255), (Number)((c >> 8) & 255), (Number)(c & 255), 0};
+	Number cur[8];
+	if (color_read(vm, thisArg, cur)) {
+		v[3] = cur[3]; /* setRGB changes the RGB terms only: keep the clip's alpha terms */
+		v[7] = cur[7];
+	}
+	color_apply(vm, thisArg, v);
+	return ANY_UNDEF;
+}
+
+static Any color_getRGB(Avm1 *vm, Any thisArg, int argc, const Any *args)
+{
+	(void)argc, (void)args;
+	Number v[8] = {1, 1, 1, 1, 0, 0, 0, 0};
+	color_read(vm, thisArg, v);
+	Number ro = v[4], go = v[5], bo = v[6];
+	int r = ro < 0 ? 0 : ro > 255 ? 255 : (int)(ro + 0.5);
+	int g = go < 0 ? 0 : go > 255 ? 255 : (int)(go + 0.5);
+	int b = bo < 0 ? 0 : bo > 255 ? 255 : (int)(bo + 0.5);
+	return any_num((Number)((r << 16) | (g << 8) | b));
+}
+
+static bool is_function(Any v);
+static void call_handler(Avm1 *vm, Any clip, const char *name);
+#include "avm1_host.inc"
+
+Any Avm1_nativeFunction(const char *name, Any (*fn)(Avm1 *vm, Any thisArg, int argc, const Any *args))
+{
+	return make_native(name, fn);
+}
+
 Avm1 *Avm1_new(void)
 {
 	Avm1 *vm = as3_alloc(sizeof *vm);
 	as3_dict_to_primitive = avm1_to_primitive;
+	as3_saved_form = avm1_saved_form;
+	as3_num_text = avm1_num_str;
 	AS3_STORE_WB(As3List *, vm->stack, List_new());
 	/* Widen out of compact int16 mode and reserve 64 slots once so frame slices reuse it. */
 	List_push(vm->stack, any_str(""));
@@ -1102,10 +1544,17 @@ Avm1 *Avm1_new(void)
 		vm->registers[i] = ANY_UNDEF;
 	}
 	vm->steps = 0;
-	memset(vm->initDone, 0, sizeof vm->initDone);
+	memset(vm->initOwn, 0, sizeof vm->initOwn);
+	vm->initDone = vm->initOwn;
+	vm->loads = NULL;
+	vm->loadCount = 0;
+	vm->from = NULL;
+	memset(&vm->own, 0, sizeof vm->own);
 	vm->code = NULL;
 	vm->at = vm->length = 0;
 	vm->thisArg = ANY_UNDEF;
+	vm->baseClip = ANY_UNDEF;
+	vm->pressedClip = vm->overClip = ANY_UNDEF;
 	vm->returnValue = ANY_UNDEF;
 	vm->arguments = NULL;
 	vm->constantPool = NULL;
@@ -1131,10 +1580,16 @@ Avm1 *Avm1_new(void)
 	vm->textVarCount = 0;
 	AS3_STORE_WB(As3List *, vm->boundTexts, List_new());
 	AS3_STORE_WB(As3List *, vm->actionQueue, List_new());
+	AS3_STORE_WB(As3List *, vm->initQueue, List_new());
+	vm->drainingInits = false;
 	vm->queueGoto = false;
 	vm->drainingQueue = false;
 	vm->keyDown = NULL;
 	vm->picture = NULL;
+	vm->soon = NULL;
+	vm->soonTold = NULL;
+	vm->soonAge = 0;
+	vm->classes = NULL;
 	vm->movieBytes = 1; /* a complete in-memory fixture without a file */
 	vm->fsCommand = NULL;
 	AS3_STORE_WB(As3Dict *, vm->global, Dict_new());
@@ -1144,8 +1599,10 @@ Avm1 *Avm1_new(void)
 	Dict_set(vm->objectProto, any_str("toString"), make_native("toString", object_toString));
 	Dict_set(vm->objectProto, any_str("valueOf"), make_native("valueOf", object_valueOf));
 	Dict_set(vm->objectProto, any_str("hasOwnProperty"), make_native("hasOwnProperty", object_hasOwn));
+	Dict_set(vm->objectProto, any_str("addProperty"), make_native("addProperty", object_addProperty));
 	Any objectCtor = make_native("Object", object_construct);
 	Dict_set(vm->objectProto, any_str("constructor"), objectCtor);
+	Dict_set(objectCtor.u.p, any_str("registerClass"), make_native("registerClass", object_registerClass));
 	dyn_set(objectCtor, "prototype", any_obj(vm->objectProto));
 	Dict_set(vm->global, any_str("Object"), objectCtor);
 	/* the AS2 input classes */
@@ -1167,6 +1624,7 @@ Avm1 *Avm1_new(void)
 	Dict_set(mouse, any_str("show"), make_native("show", mouse_show));
 	Dict_set(mouse, any_str(PROTO), any_obj(vm->objectProto));
 	Dict_set(vm->global, any_str("Mouse"), any_obj(mouse));
+	host_objects(vm);
 	/* AS2 Sound: a constructor whose prototype has the methods */
 	vm->sound = NULL;
 	AS3_STORE_WB(As3List *, vm->activeSounds, List_new());
@@ -1194,9 +1652,19 @@ Avm1 *Avm1_new(void)
 	Dict_set(xmlProto, any_str("constructor"), xmlCtor);
 	dyn_set(xmlCtor, "prototype", any_obj(xmlProto));
 	Dict_set(vm->global, any_str("XML"), xmlCtor);
+	/* AS2 Color: the colour transform of a clip (intro films and the castle's shading use it) */
+	AS3_STORE_WB(As3Dict *, vm->colorProto, Dict_new());
+	Dict_set(vm->colorProto, any_str("setTransform"), make_native("setTransform", color_setTransform));
+	Dict_set(vm->colorProto, any_str("getTransform"), make_native("getTransform", color_getTransform));
+	Dict_set(vm->colorProto, any_str("setRGB"), make_native("setRGB", color_setRGB));
+	Dict_set(vm->colorProto, any_str("getRGB"), make_native("getRGB", color_getRGB));
+	Any colorCtor = make_native("Color", color_ctor);
+	Dict_set(vm->colorProto, any_str("constructor"), colorCtor);
+	dyn_set(colorCtor, "prototype", any_obj(vm->colorProto));
+	Dict_set(vm->global, any_str("Color"), colorCtor);
 	/* the built-in classes and global functions of the movie */
 	{
-		static const char *const classes[] = {"Math", "String", "Number", "Boolean", "Array", "SharedObject"};
+		static const char *const classes[] = {"Math", "String", "Number", "Boolean", "Array", "SharedObject", "Date"};
 		for (unsigned i = 0; i < sizeof classes / sizeof classes[0]; i++) {
 			const As3Class *k = as3_class_named(classes[i]);
 			if (k == NULL) {
@@ -1208,8 +1676,17 @@ Avm1 *Avm1_new(void)
 		}
 	}
 	Dict_set(vm->global, any_str("parseInt"), make_native("parseInt", global_parseInt));
+	host_globals(vm);
+	flash_globals(vm);
 	Dict_set(vm->global, any_str("isNaN"), make_native("isNaN", global_isNaN));
 	Dict_set(vm->global, any_str("ASSetPropFlags"), make_native("ASSetPropFlags", global_ASSetPropFlags));
+	As3Dict *broadcaster = Dict_new();
+	Dict_set(broadcaster, any_str("initialize"), make_native("initialize", broadcaster_initialize));
+	Dict_set(broadcaster, any_str("broadcastMessage"), make_native("broadcastMessage", broadcaster_broadcast));
+	Dict_set(broadcaster, any_str("addListener"), make_native("addListener", broadcaster_add));
+	Dict_set(broadcaster, any_str("removeListener"), make_native("removeListener", broadcaster_remove));
+	Dict_set(broadcaster, any_str(PROTO), any_obj(vm->objectProto));
+	Dict_set(vm->global, any_str("AsBroadcaster"), any_obj(broadcaster));
 	Dict_set(vm->global, any_str("trace"), make_native("trace", global_trace));
 	/* the math functions (the translator inlines the calls; as a value they are as3_math_fn)
 	   and String.fromCharCode */
@@ -1217,11 +1694,19 @@ Avm1 *Avm1_new(void)
 	if (math.tag == ANY_T_CLASS) {
 		vm->mathClass = math.u.p;
 		static const char *const funcs[] = {"abs", "max", "min", "floor", "ceil", "round", "random", "sqrt",
-			"pow", "sin", "cos", "tan", "atan2", "exp", "log"};
+			"pow", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "exp", "log"};
 		for (unsigned i = 0; i < sizeof funcs / sizeof funcs[0]; i++) {
 			dyn_set(math, funcs[i], as3_math_fn(funcs[i]));
 		}
 		dyn_set(math, "PI", any_num(3.141592653589793));
+	}
+	Any numberClass = Dict_gets(vm->global, "Number");
+	if (numberClass.tag == ANY_T_CLASS) { /* Number's constants (AS2 reads them off the class) */
+		dyn_set(numberClass, "MAX_VALUE", any_num(1.7976931348623157e308));
+		dyn_set(numberClass, "MIN_VALUE", any_num(5e-324));
+		dyn_set(numberClass, "NaN", any_num(NAN));
+		dyn_set(numberClass, "POSITIVE_INFINITY", any_num(INFINITY));
+		dyn_set(numberClass, "NEGATIVE_INFINITY", any_num(-INFINITY));
 	}
 	Any stringClass = Dict_gets(vm->global, "String");
 	if (stringClass.tag == ANY_T_CLASS) {
@@ -1267,10 +1752,40 @@ void Avm1_storeProperty(Avm1 *vm, Any current, Any target, Any index, Any value)
 	}
 }
 
+/* StringExtract (Flash 4's substring): the first letter is 1; a count below 0: to the end */
+Any Avm1_extract(Any s, Any index, Any count)
+{
+	const char *str = Avm1_as1Str(s);
+	const int32_t idx = AS3_INT(Avm1_as1Num(index)), len = as3_strlen(str);
+	int32_t cnt = AS3_INT(Avm1_as1Num(count)), start = idx >= 1 ? idx - 1 : 0;
+	if (start > len) {
+		start = len;
+	}
+	if (cnt < 0 || cnt > len - start) {
+		cnt = len - start;
+	}
+	return any_str(as3_str_substr(str, start, cnt));
+}
+
 Any Avm1_less_slow(Any a, Any b)
 {
 	return any_bool(a.tag == ANY_T_STR && b.tag == ANY_T_STR
 		? as3_str_compare(a.u.s, b.u.s) < 0 : Avm1_as1Num(a) < Avm1_as1Num(b));
+}
+
+/* Do the last n strings of a constant pool go on after the length its action says (5 Minutes to Kill: Flash reads on)? Not when what
+   follows is no text: the loaders of some hacked games cut theirs on purpose (tools/avm1/bytecode.py _whole_pool is the same) */
+static bool whole_pool(const Avm1 *vm, uint32_t at, int n)
+{
+	for (; at < vm->length && n > 0; at++) {
+		const uint8_t c = vm->code[at];
+		if (c == 0) {
+			n--;
+		} else if (c < 32 && c != 9 && c != 10 && c != 13) {
+			return false;
+		}
+	}
+	return n == 0;
 }
 
 static bool do_push(Avm1 *vm, uint32_t end)
@@ -1326,8 +1841,7 @@ static bool do_push(Avm1 *vm, uint32_t end)
 			if (vm->at + 4 > end) {
 				return false;
 			}
-			int32_t v;
-			memcpy(&v, code + vm->at, 4);
+			const int32_t v = (int32_t)as3_load4(code + vm->at);
 			vm->at += 4;
 			push(vm, any_num(v));
 			break;
@@ -1399,6 +1913,13 @@ static inline Avm1Func *func_of(Any v)
 	return raw.tag == ANY_T_RAW ? (Avm1Func *)raw.u.p : NULL;
 }
 
+/* the clip a bare gotoAndStop, stop, play or _x of the running code acts on. Not `this`: a handler that the root gave
+   a button moves the root (Flash 6 on; in a Flash 5 movie it is the clip the function is called on) */
+static Any base_clip(const Avm1 *vm)
+{
+	return is_dict(vm->baseClip) ? vm->baseClip : vm->thisArg;
+}
+
 /* a function object: its code, the scope and registers it captured, its params
    (name, register pairs: register 0 = a local variable) */
 static Any make_function(Avm1 *vm, const unsigned char *code, uint32_t length, Any scope, const Any *regs,
@@ -1411,6 +1932,7 @@ static Any make_function(Avm1 *vm, const unsigned char *code, uint32_t length, A
 	f->code = code;
 	f->length = length;
 	AS3_STORE_WB_ANY(f->scope, scope);
+	AS3_STORE_WB_ANY(f->baseClip, vm != NULL ? base_clip(vm) : ANY_UNDEF);
 	for (int i = 0; i < 4; i++) {
 		AS3_STORE_WB_ANY(f->regs[i], regs != NULL ? regs[i] : ANY_UNDEF);
 	}
@@ -1573,12 +2095,19 @@ static bool call_func(Avm1 *vm, Avm1Func *f, Any fn, Any thisArg, int argc, cons
 		AS3_STORE_WB(As3Dict *, vm->scope, is_dict(f->scope) ? f->scope.u.p : savedScope);
 	}
 	AS3_STORE_WB_ANY(vm->thisArg, thisArg);
+	Any savedClip = vm->baseClip;
+	bool gone = !is_dict(f->baseClip) || Dict_gets(f->baseClip.u.p, "@alive").tag == ANY_T_UNDEF;
+	bool flash5 = Avm1_swfVersion > 0 && Avm1_swfVersion < 6;
+	AS3_STORE_WB_ANY(vm->baseClip, gone || (flash5 && timeline_of(thisArg) != NULL) ? thisArg : f->baseClip);
 	As3List *argument = NULL;
 	if (!f->noArguments && ((flags & 8) == 0 || (flags & 4))) {
 		argument = List_new();
 		/* A function may return its arguments or use arguments.callee to
 		   copy nested data. Preserve the function object, not just its body. */
-		dyn_set(any_obj(argument), "callee", fn);
+		if (fn.tag == ANY_T_OBJ) { /* not dyn_set: its table of all Arrays with properties got an entry for every call, and had
+			32 000 of them in Super Mario 63: two blocks of 256 KB that a full heap had no room for (2026-12-22) */
+			AS3_STORE_WB(void *, argument->callee, fn.u.p);
+		}
 		for (int i = 0; i < argc; i++) {
 			List_push(argument, args[i]);
 		}
@@ -1747,7 +2276,7 @@ static bool call_func(Avm1 *vm, Avm1Func *f, Any fn, Any thisArg, int argc, cons
 		size_t a0 = as3_allocated;
 		uint32_t s0 = vm->steps, cs0 = vm->compiledSteps;
 		if (body != NULL) {
-			Any targetClip = vm->thisArg;
+			Any targetClip = base_clip(vm);
 			bool ret = false;
 			ok = body->fn(vm, &targetClip, vm->scope, &ret);
 			if (!ok) {
@@ -1774,7 +2303,7 @@ static bool call_func(Avm1 *vm, Avm1Func *f, Any fn, Any thisArg, int argc, cons
 		prof->childUs = prevChildUs + dt;
 		prof->childAlloc = prevChildAlloc + da;
 	} else if (body != NULL) {
-		Any targetClip = vm->thisArg;
+		Any targetClip = base_clip(vm);
 		bool ret = false;
 		ok = body->fn(vm, &targetClip, vm->scope, &ret);
 		if (!ok) {
@@ -1794,6 +2323,7 @@ static bool call_func(Avm1 *vm, Avm1Func *f, Any fn, Any thisArg, int argc, cons
 	vm->stackBase = savedBase;
 	AS3_STORE_WB(As3Dict *, vm->scope, savedScope);
 	AS3_STORE_WB_ANY(vm->thisArg, savedThis);
+	AS3_STORE_WB_ANY(vm->baseClip, savedClip);
 	/* savedRegs can be a heap block even when savedCount is small: the four
 	   registers Avm1_new allocates. The barrier is a no-op for a caller's
 	   stack buffer, so it always runs here. */
@@ -1807,6 +2337,7 @@ static bool call_func(Avm1 *vm, Avm1Func *f, Any fn, Any thisArg, int argc, cons
 	AS3_STORE_WB_ANY(vm->returnValue, savedReturn);
 	vm->returned = savedReturned;
 	vm->depth--;
+	drain_inits(vm);
 	drain_actions(vm);
 	return ok;
 }
@@ -1828,13 +2359,12 @@ static bool call_value(Avm1 *vm, Any fn, Any thisArg, int argc, const Any *args,
 Any Avm1_pushNumber(const unsigned char *p, bool wide)
 {
 	if (!wide) {
+		const uint32_t word = as3_load4(p);
 		float value;
-		memcpy(&value, p, sizeof value);
+		memcpy(&value, &word, sizeof value);
 		return any_num(value);
 	}
-	uint64_t bits;
-	memcpy(&bits, p, sizeof bits);
-	bits = (bits << 32) | (bits >> 32);
+	const uint64_t bits = (uint64_t)as3_load4(p) << 32 | as3_load4(p + 4); /* (its two halves are the other way round) */
 	double value;
 	memcpy(&value, &bits, sizeof value);
 	return any_num(value);
@@ -1873,91 +2403,22 @@ bool Avm1_callFunctionArgs(Avm1 *vm, const char *name, int argc, const Any *args
 	return call_value(vm, var_get(vm, name), receiver, argc, args, out);
 }
 
-static inline bool avm1_call_math(const char *name, int argc, const Any *args, Any *out)
+/* Function.call(this, a, b) and Function.apply(this, [a, b]) of the function `object`; false: it is neither.
+   mx.utils.Delegate, by which most games of 2004 and later set their button handlers, is made of apply */
+static bool function_method(Avm1 *vm, Any object, const char *name, int argc, const Any *args, Any *out, bool *ok)
 {
-	switch (name[0]) {
-	case 'a':
-		if (strcmp(name, "abs") == 0) {
-			*out = any_num(fabs(argc > 0 ? any_to_num(args[0]) : NAN));
-			return true;
-		}
-		if (strcmp(name, "atan2") == 0) {
-			*out = any_num(atan2(argc > 0 ? any_to_num(args[0]) : NAN, argc > 1 ? any_to_num(args[1]) : NAN));
-			return true;
-		}
-		break;
-	case 'c':
-		if (strcmp(name, "ceil") == 0) {
-			*out = any_num(ceil(argc > 0 ? any_to_num(args[0]) : NAN));
-			return true;
-		}
-		if (strcmp(name, "cos") == 0) {
-			*out = any_num(cos(argc > 0 ? any_to_num(args[0]) : NAN));
-			return true;
-		}
-		break;
-	case 'e':
-		if (strcmp(name, "exp") == 0) {
-			*out = any_num(exp(argc > 0 ? any_to_num(args[0]) : NAN));
-			return true;
-		}
-		break;
-	case 'f':
-		if (strcmp(name, "floor") == 0) {
-			*out = any_num(as3_floor(argc > 0 ? any_to_num(args[0]) : NAN));
-			return true;
-		}
-		break;
-	case 'l':
-		if (strcmp(name, "log") == 0) {
-			*out = any_num(log(argc > 0 ? any_to_num(args[0]) : NAN));
-			return true;
-		}
-		break;
-	case 'm':
-		if (strcmp(name, "min") == 0) {
-			*out = any_num(Math_min(argc > 0 ? any_to_num(args[0]) : NAN, argc > 1 ? any_to_num(args[1]) : NAN));
-			return true;
-		}
-		if (strcmp(name, "max") == 0) {
-			*out = any_num(Math_max(argc > 0 ? any_to_num(args[0]) : NAN, argc > 1 ? any_to_num(args[1]) : NAN));
-			return true;
-		}
-		break;
-	case 'p':
-		if (strcmp(name, "pow") == 0) {
-			*out = any_num(Math_pow(argc > 0 ? any_to_num(args[0]) : NAN, argc > 1 ? any_to_num(args[1]) : NAN));
-			return true;
-		}
-		break;
-	case 'r':
-		if (strcmp(name, "random") == 0) {
-			*out = any_num(Math_random());
-			return true;
-		}
-		if (strcmp(name, "round") == 0) {
-			*out = any_num(Math_round(argc > 0 ? any_to_num(args[0]) : NAN));
-			return true;
-		}
-		break;
-	case 's':
-		if (strcmp(name, "sqrt") == 0) {
-			*out = any_num(sqrt(argc > 0 ? any_to_num(args[0]) : NAN));
-			return true;
-		}
-		if (strcmp(name, "sin") == 0) {
-			*out = any_num(sin(argc > 0 ? any_to_num(args[0]) : NAN));
-			return true;
-		}
-		break;
-	case 't':
-		if (strcmp(name, "tan") == 0) {
-			*out = any_num(tan(argc > 0 ? any_to_num(args[0]) : NAN));
-			return true;
-		}
-		break;
+	bool apply = strcmp(name, "apply") == 0;
+	if ((!apply && strcmp(name, "call") != 0) || !is_function(object)) {
+		return false;
 	}
-	return false;
+	Any self = argc > 0 ? args[0] : ANY_UNDEF;
+	if (!apply) {
+		*ok = call_value(vm, object, self, argc > 0 ? argc - 1 : 0, args + 1, out);
+		return true;
+	}
+	As3List *l = argc > 1 && args[1].tag == ANY_T_OBJ && as3_is_list_class(((const As3Object *)args[1].u.p)->klass) ? args[1].u.p : NULL;
+	*ok = call_value(vm, object, self, l != NULL ? (int)List_length(l) : 0, l != NULL ? List_anys(l) : NULL, out);
+	return true;
 }
 
 bool Avm1_callMethodArgs(Avm1 *vm, Any object, const char *name, int argc, const Any *args, Any *out)
@@ -1976,14 +2437,19 @@ bool Avm1_callMethodArgs(Avm1 *vm, Any object, const char *name, int argc, const
 	Any fn = obj_get(object, name);
 	Avm1Func *f = func_of(fn);
 	if (f == NULL) {
+		bool ok;
+		if (function_method(vm, object, name, argc, args, out, &ok)) {
+			return ok;
+		}
 		if (avm1_everText && is_dict(object)) {
 			Any tf = Dict_gets(object.u.p, "@text");
-			if (tf.tag == ANY_T_OBJ && dyn_has(tf, any_str(name))) {
-				*out = dyn_callv(tf, name, argc, args); /* a TextField method (setTextFormat...): this is it */
+			if (tf.tag == ANY_T_OBJ && text_method(tf, name, argc, args, out)) { /* a TextField method (setTextFormat...): this is it */
 				return true;
 			}
 		}
-		*out = dyn_callv(object, name, argc, args); /* an engine method (Array.push...), else undefined */
+		if (!flash_method(object, name, argc, args, out)) {
+			*out = dyn_callv(object, name, argc, args); /* an engine method (Array.push...), else undefined */
+		}
 		return true;
 	}
 	if (f->isNative) {
@@ -1998,6 +2464,15 @@ bool Avm1_callMethodArgs(Avm1 *vm, Any object, const char *name, int argc, const
 		return false;
 	}
 	return true;
+}
+
+static Any flash_call(const char *name, int argc, const Any *args); /* avm1_flash.inc */
+
+/* what `new` gives: the object, or the ActionScript 3 one that a player's own class made (avm1_flash.inc) */
+static Any made_by(Any ctor, As3Dict *object, Any result)
+{
+	const Avm1Func *f = func_of(ctor);
+	return f != NULL && f->isNative && result.tag == ANY_T_OBJ && !is_dict(result) ? result : any_obj(object);
 }
 
 bool Avm1_newObjectArgs(Avm1 *vm, const char *name, int argc, const Any *args, Any *out)
@@ -2032,7 +2507,7 @@ bool Avm1_newObjectArgs(Avm1 *vm, const char *name, int argc, const Any *args, A
 	if (!call_value(vm, ctor, any_obj(object), argc, args, &result)) {
 		return false;
 	}
-	*out = any_obj(object); /* a bytecode constructor's return value is ignored */
+	*out = made_by(ctor, object, result); /* a bytecode constructor's return value is ignored */
 	return true;
 }
 
@@ -2069,7 +2544,7 @@ bool Avm1_newMethodArgs(Avm1 *vm, Any receiver, Any method, int argc, const Any 
 	if (!call_value(vm, ctor, any_obj(object), argc, args, &result)) {
 		return false;
 	}
-	*out = any_obj(object);
+	*out = made_by(ctor, object, result);
 	return true;
 }
 
@@ -2108,7 +2583,7 @@ Any Avm1_takeOperand(Avm1 *vm)
 	return pop(vm);
 }
 
-Any Avm1_loadMember(Any object, Any key)
+Any Avm1_loadMemberSlow(Any object, Any key)
 {
 	if (object.tag == ANY_T_OBJ && as3_is_list_class(((const As3Object *)object.u.p)->klass)) {
 		if (key.tag == ANY_T_NUM) {
@@ -2176,13 +2651,14 @@ static inline bool dict_hint16_get(const As3Dict *d, const char *name, Any *out,
 }
 
 /* Pre-classified plain literal lookup: skips name_of, path, _, text, and XML checks. */
-Any Avm1_getMemberPlain(Any object, const char *name, uint32_t *hint)
+Any Avm1_getMemberPlainSlow(Any object, const char *name, uint32_t *hint)
 {
 	if (activeProf != NULL && activeProf->currentIdx != UINT32_MAX) {
 		activeProf->bodies[activeProf->currentIdx].memberGets++;
 	}
-	if (name[0] == 'p' && strcmp(name, "position") == 0 && is_dict(object) && !Dict_has(object.u.p, "position")) {
-		return obj_get(object, name); /* Sound.position is synthesized from @voice */
+	Any time;
+	if (is_dict(object) && sound_time(object.u.p, name, &time)) {
+		return time;
 	}
 	if (is_dict(object)) {
 		As3Dict *d = object.u.p;
@@ -2199,6 +2675,9 @@ Any Avm1_getMemberPlain(Any object, const char *name, uint32_t *hint)
 			}
 			cur = dict_proto(pd);
 		}
+		if ((avm1_everProperty && property_get(object, name, &own)) || shown_get(object, name, &own)) {
+			return own;
+		}
 		if (cur.tag == ANY_T_OBJ) {
 			return dyn_get_in(AS3_SCOPE_ALL, cur, name);
 		}
@@ -2206,12 +2685,12 @@ Any Avm1_getMemberPlain(Any object, const char *name, uint32_t *hint)
 	}
 	if (object.tag == ANY_T_OBJ && ((const As3Object *)object.u.p)->klass == &As3List_class &&
 		name[0] == 'l' && strcmp(name, "length") == 0) {
-		return any_num(((const As3List *)object.u.p)->length);
+		return any_num(List_length(object.u.p));
 	}
 	return Avm1_loadMember(object, any_str(name));
 }
 
-bool Avm1_callMethodPlain(Avm1 *vm, Any object, const char *name, int argc, const Any *args, Any *out, uint32_t *hint)
+bool Avm1_callMethodPlainSlow(Avm1 *vm, Any object, const char *name, int argc, const Any *args, Any *out, uint32_t *hint)
 {
 	if (activeProf != NULL && activeProf->currentIdx != UINT32_MAX) {
 		activeProf->bodies[activeProf->currentIdx].memberGets++;
@@ -2260,10 +2739,13 @@ bool Avm1_callMethodPlain(Avm1 *vm, Any object, const char *name, int argc, cons
 		}
 		if (avm1_everText) {
 			Any tf = Dict_gets(d, "@text");
-			if (tf.tag == ANY_T_OBJ && dyn_has(tf, any_str(name))) {
-				*out = dyn_callv(tf, name, argc, args);
+			if (tf.tag == ANY_T_OBJ && text_method(tf, name, argc, args, out)) {
 				return true;
 			}
+		}
+		bool ok;
+		if (!found && function_method(vm, object, name, argc, args, out, &ok)) {
+			return ok;
 		}
 		if (!found && cur.tag == ANY_T_OBJ) {
 			*out = dyn_callv(cur, name, argc, args);
@@ -2276,11 +2758,13 @@ bool Avm1_callMethodPlain(Avm1 *vm, Any object, const char *name, int argc, cons
 		as3_is_list_class(((As3Object *)object.u.p)->klass)) {
 		return Avm1_callMethodArgs(vm, object, name, argc, args, out);
 	}
-	*out = dyn_callv(object, name, argc, args);
+	if (!flash_method(object, name, argc, args, out)) {
+		*out = dyn_callv(object, name, argc, args);
+	}
 	return true;
 }
 
-void Avm1_setMemberPlain(Any object, const char *name, Any value, uint32_t *hint)
+void Avm1_setMemberPlainSlow(Any object, const char *name, Any value, uint32_t *hint)
 {
 	if (is_dict(object)) {
 		As3Dict *d = object.u.p;
@@ -2289,6 +2773,9 @@ void Avm1_setMemberPlain(Any object, const char *name, Any value, uint32_t *hint
 			if (owner.tag == ANY_T_OBJ && ((const As3Object *)owner.u.p)->klass == &As3Xml_class) {
 				Xml_setAttr(owner.u.p, name, any_String(value));
 			}
+		}
+		if ((avm1_everProperty && property_set(object, name, value)) || shown_set(object, name, value)) {
+			return;
 		}
 		Dict_setHint(d, name, value, hint);
 		note_prop_write(d, name);
@@ -2316,7 +2803,7 @@ void Avm1_setMemberName(Any object, const char *name, Any value)
 	obj_set(object, name, value);
 }
 
-Any Avm1_getVarPlain(Avm1 *vm, const char *name, uint32_t *hint)
+Any Avm1_getVarPlainSlow(Avm1 *vm, const char *name, uint32_t *hint)
 {
 	if (vm->prof != NULL) {
 		Avm1Prof *p = vm->prof;
@@ -2359,10 +2846,13 @@ Any Avm1_getVarPlain(Avm1 *vm, const char *name, uint32_t *hint)
 			return own;
 		}
 	}
+	if (avm1_everProperty && property_variable(vm, name, &own)) {
+		return own;
+	}
 	return ANY_UNDEF;
 }
 
-void Avm1_setVarPlain(Avm1 *vm, const char *name, Any value, uint32_t *hint)
+void Avm1_setVarPlainSlow(Avm1 *vm, const char *name, Any value, uint32_t *hint)
 {
 	if (!vm->everWith && !avm1_everXml) {
 		As3Dict *sd = vm->scope;
@@ -2448,11 +2938,28 @@ void Avm1_push(Avm1 *vm, Any v)
 	push(vm, v);
 }
 
+/* ActionWith's scope for the compiled bodies: the object first in the chain, the enclosing scope after it */
+As3Dict *Avm1_withEnter(Avm1 *vm, Any object)
+{
+	As3Dict *saved = vm->scope;
+	As3Dict *w = Dict_new();
+	Dict_set(w, any_str(PROTO), any_obj(saved));
+	Dict_set(w, any_str(WITH), object);
+	AS3_STORE_WB(As3Dict *, vm->scope, w);
+	vm->everWith = true;
+	return saved;
+}
+
+void Avm1_withLeave(Avm1 *vm, As3Dict *saved)
+{
+	AS3_STORE_WB(As3Dict *, vm->scope, saved);
+}
+
 void Avm1_setTarget(Avm1 *vm, Any *targetClip, As3Dict *baseScope, Any target)
 {
 	AS3_STORE_WB(As3Dict *, vm->scope, baseScope);
 	if (target.tag == ANY_T_STR && !target.u.s[0]) {
-		*targetClip = vm->thisArg;
+		*targetClip = base_clip(vm);
 		return;
 	}
 	Any resolved = target_of(vm, target, *targetClip);
@@ -2463,6 +2970,8 @@ void Avm1_setTarget(Avm1 *vm, Any *targetClip, As3Dict *baseScope, Any target)
 		*targetClip = ANY_UNDEF;
 	}
 }
+
+static int goto_frame(Avm1 *vm, Any *clip, Any v);
 
 static void apply_goto(Avm1 *vm, Any targetClip, Avm1Timeline *t, int frame, bool play)
 {
@@ -2494,8 +3003,8 @@ void Avm1_gotoLabel(Avm1 *vm, Any targetClip, const char *label)
 
 void Avm1_gotoFrame2(Avm1 *vm, Any targetClip, Any arg, bool play, int bias)
 {
+	int frame = goto_frame(vm, &targetClip, arg);
 	Avm1Timeline *t = timeline_of(targetClip);
-	int frame = t ? frame_of(t, arg) : 0;
 	if (bias != 0 && frame > 0 && frame <= 65535) {
 		frame += bias;
 	}
@@ -2645,6 +3154,59 @@ static bool enumerable(const As3Dict *d, const char *key, Any value)
 	return !(strcmp(key, "prototype") == 0 && func_of(any_obj((As3Dict *)d)) != NULL);
 }
 
+/* what SharedObject writes of an AS2 value: plain copies of the objects and Arrays with their own members that for-in
+   lists. A function is left out, a clip (and an object inside itself, which Flash writes as a reference) is undefined. */
+static bool saved_copy(Any v, As3List *inside, Any *out)
+{
+	*out = v;
+	if (v.tag == ANY_T_RAW || v.tag == ANY_T_CLASS || is_function(v) || as3_is_builtin_fn(v)) {
+		return false;
+	}
+	bool list = v.tag == ANY_T_OBJ && v.u.p != NULL && ((const As3Object *)v.u.p)->klass == &As3List_class;
+	if (!is_dict(v) && !list) {
+		return true;
+	}
+	bool again = false;
+	for (uint32_t i = 0; i < inside->length; i++) {
+		again = again || LIST_AT(inside, i).u.p == v.u.p;
+	}
+	if (again || (!list && Dict_gets(v.u.p, DISPLAY).tag != ANY_T_UNDEF)) {
+		*out = ANY_UNDEF;
+		return true;
+	}
+	List_push(inside, v);
+	Any item;
+	if (list) {
+		As3List *from = v.u.p, *to = List_new();
+		List_whole(from);
+		for (uint32_t i = 0; i < from->length; i++) {
+			if (list_has_item(from, i)) {
+				List_set(to, (int32_t)i, saved_copy(List_get(from, (int32_t)i), inside, &item) ? item : ANY_UNDEF);
+			}
+		}
+		List_setLength(to, from->length, ANY_UNDEF);
+		*out = any_obj(to);
+	} else {
+		const As3Dict *from = v.u.p;
+		As3Dict *to = Dict_new();
+		for (uint32_t i = 0; i < from->length; i++) {
+			const char *key = from->keys[i];
+			if (key != NULL && enumerable(from, key, from->values[i]) && saved_copy(from->values[i], inside, &item)) {
+				Dict_set(to, any_str(key), item);
+			}
+		}
+		*out = any_obj(to);
+	}
+	List_pop(inside);
+	return true;
+}
+
+static Any avm1_saved_form(Any v)
+{
+	Any out;
+	return saved_copy(v, List_new(), &out) ? out : ANY_UNDEF;
+}
+
 /* one object's names for for-in: those it has not already given (seen), in the order they were made */
 static void enumerate_level(As3List *out, As3Dict *seen, const As3Dict *d)
 {
@@ -2673,7 +3235,12 @@ void Avm1_enumerate2(Avm1 *vm, Any object)
 		next = object;
 	} else if (object.tag == ANY_T_OBJ && as3_is(object.u.p, &As3List_class)) {
 		As3List *list = object.u.p;
+		List_whole(list);
 		for (uint32_t i = 0; i < list->length; i++) {
+			if (!list_has_item(list, i)) {
+				continue; /* new Array(200), or a place jumped over: nothing is there until it is written (Flash keeps the items
+				             of an Array as members like any other; IsaacRecomp found it against Ruffle) */
+			}
 			const char *index = any_String(any_num(i));
 			Dict_set(seen, any_str(index), any_bool(true));
 			List_push(names, any_str(index));
@@ -2726,6 +3293,7 @@ static Any global_ASSetPropFlags(Avm1 *vm, Any thisArg, int argc, const Any *arg
 		}
 	} else if (args[1].tag == ANY_T_OBJ && as3_is(args[1].u.p, &As3List_class)) {
 		As3List *list = args[1].u.p;
+		List_whole(list);
 		for (uint32_t i = 0; i < list->length; i++) {
 			List_push(names, any_str(any_String(LIST_AT(list, i))));
 		}
@@ -2735,7 +3303,7 @@ static Any global_ASSetPropFlags(Avm1 *vm, Any thisArg, int argc, const Any *arg
 			const char *comma = strchr(text, ',');
 			size_t n = comma != NULL ? (size_t)(comma - text) : strlen(text);
 			if (n > 0) {
-				char *name = as3_alloc(n + 1);
+				char *name = as3_alloc_atomic(n + 1);
 				memcpy(name, text, n);
 				name[n] = 0;
 				List_push(names, any_str(name));
@@ -2749,10 +3317,105 @@ static Any global_ASSetPropFlags(Avm1 *vm, Any thisArg, int argc, const Any *arg
 	return ANY_UNDEF;
 }
 
+/* AsBroadcaster (Flash Player 6+, undocumented but used by AS2 code: MovieClipLoader, TextField, Stage, Key and
+   Mouse are built on it). initialize(o) gives o its own broadcastMessage, addListener and removeListener and an
+   empty _listeners Array, all four hidden from for-in (ASSetPropFlags(o, names, 1), as Flash Player does). */
+static Any broadcaster_list(Any self)
+{
+	Any list = obj_get(self, "_listeners");
+	return list.tag == ANY_T_OBJ && as3_is(list.u.p, &As3List_class) ? list : ANY_UNDEF;
+}
+
+/* addListener(o): o once, at the end (one that is there already moves); true */
+static Any broadcaster_add(Avm1 *vm, Any thisArg, int argc, const Any *args)
+{
+	(void)vm;
+	Any list = broadcaster_list(thisArg);
+	if (list.tag != ANY_T_OBJ) {
+		return ANY_UNDEF;
+	}
+	Any who = argc > 0 ? args[0] : ANY_UNDEF;
+	As3List *l = list.u.p;
+	for (uint32_t i = 0; i < l->length; i++) {
+		if (any_strict_eq(LIST_AT(l, i), who)) {
+			List_spliceDrop(l, (int32_t)i, 1, NULL);
+			break;
+		}
+	}
+	List_push(l, who);
+	return any_bool(true);
+}
+
+/* removeListener(o): true when o was a listener */
+static Any broadcaster_remove(Avm1 *vm, Any thisArg, int argc, const Any *args)
+{
+	(void)vm;
+	Any list = broadcaster_list(thisArg);
+	if (list.tag != ANY_T_OBJ) {
+		return any_bool(false);
+	}
+	Any who = argc > 0 ? args[0] : ANY_UNDEF;
+	As3List *l = list.u.p;
+	for (uint32_t i = 0; i < l->length; i++) {
+		if (any_strict_eq(LIST_AT(l, i), who)) {
+			List_spliceDrop(l, (int32_t)i, 1, NULL);
+			return any_bool(true);
+		}
+	}
+	return any_bool(false);
+}
+
+/* broadcastMessage(name, args...): name(args...) on each listener, in the order they were added. It goes over a
+   copy, so a listener that adds or removes listeners changes the next broadcast, not this one. undefined, as
+   Ruffle gives (its AsBroadcaster tests are checked against Flash Player) */
+static Any broadcaster_broadcast(Avm1 *vm, Any thisArg, int argc, const Any *args)
+{
+	Any list = broadcaster_list(thisArg);
+	if (list.tag != ANY_T_OBJ || argc < 1) {
+		return ANY_UNDEF;
+	}
+	const char *name = any_String(args[0]);
+	As3List *l = list.u.p;
+	uint32_t n = l->length;
+	if (n == 0) {
+		return ANY_UNDEF;
+	}
+	Any *who = as3_alloc(n * sizeof *who);
+	for (uint32_t i = 0; i < n; i++) {
+		who[i] = LIST_AT(l, i);
+	}
+	for (uint32_t i = 0; i < n; i++) {
+		Any out;
+		Avm1_callMethodArgs(vm, who[i], name, argc - 1, args + 1, &out);
+	}
+	return ANY_UNDEF;
+}
+
+static Any broadcaster_initialize(Avm1 *vm, Any thisArg, int argc, const Any *args)
+{
+	(void)thisArg;
+	if (argc < 1 || args[0].tag != ANY_T_OBJ) {
+		return ANY_UNDEF;
+	}
+	Any self = Dict_gets(vm->global, "AsBroadcaster");
+	static const char *const methods[] = {"broadcastMessage", "addListener", "removeListener"};
+	for (unsigned i = 0; i < 3; i++) {
+		obj_set(args[0], methods[i], is_dict(self) ? Dict_gets(self.u.p, methods[i]) : ANY_UNDEF);
+	}
+	obj_set(args[0], "_listeners", any_obj(List_new()));
+	if (is_dict(args[0])) {
+		Any hide[4] = {args[0], any_str("broadcastMessage,addListener,removeListener,_listeners"), any_num(1),
+			any_num(0)};
+		global_ASSetPropFlags(vm, ANY_UNDEF, 4, hide);
+	}
+	return ANY_UNDEF;
+}
+
 void Avm1_removeSprite(Avm1 *vm, Any targetClip, Any target)
 {
 	Any clip = target_of(vm, target, targetClip);
-	if (is_dict(clip) && Dict_gets(clip.u.p, "@alive").tag == ANY_T_BOOL) {
+	/* (a clip of the timeline stays, unless swapDepths moved it) */
+	if (is_dict(clip) && Dict_gets(clip.u.p, "@alive").tag == ANY_T_BOOL && !(any_to_num(Dict_gets(clip.u.p, "@depth")) < 0)) {
 		remove_child(vm, clip);
 	}
 }
@@ -2763,6 +3426,8 @@ void Avm1_getURL(Avm1 *vm, const char *url, const char *target)
 		if (vm->fsCommand != NULL) {
 			vm->fsCommand(url + 10, target != NULL ? target : "");
 		}
+	} else if (url != NULL && target != NULL && strncmp(target, "_level", 6) == 0) {
+		Avm1_getURL2(vm, any_str(url), any_str(target), 0);
 	}
 }
 
@@ -2869,10 +3534,18 @@ const char *Avm1_nameOf(Any v)
 
 /* runs this frame's code from vm->at to stop (or the block's end). *returned: a Return or End
    ended the frame. Used for the whole block and for the bodies of With and Try. */
+/* the clip of the running action block was removed: Flash runs none of the block's remaining actions
+   (only the block's own code; a function it calls runs on) */
+bool Avm1_blockGone(const Avm1 *vm)
+{
+	return vm->blockClip != NULL && vm->depth == vm->blockDepth && Dict_gets(vm->blockClip, "@alive").tag == ANY_T_UNDEF;
+}
+
 static bool run_to(Avm1 *vm, uint32_t stop, bool *returned)
 {
+	uint32_t removals = vm->removals;
 	As3Dict *baseScope = vm->scope;
-	Any targetClip = vm->thisArg;
+	Any targetClip = base_clip(vm);
 	*returned = false;
 	const Avm1Program *program = vm->program;
 	if (vm->at == 0 && stop == vm->length && program != NULL && program->bodies != NULL) {
@@ -2889,6 +3562,13 @@ static bool run_to(Avm1 *vm, uint32_t stop, bool *returned)
 		}
 	}
 	while (vm->at < stop && vm->at < vm->length) {
+		if (vm->removals != removals) {
+			removals = vm->removals;
+			if (Avm1_blockGone(vm)) {
+				*returned = false;
+				return true;
+			}
+		}
 		if (sites && sites[vm->at] && vm->steps < AVM1_MAX_STEPS) {
 			uint32_t before = vm->compiledSteps;
 			uint32_t room = (stop < vm->length ? stop : vm->length) - vm->at;
@@ -2942,6 +3622,19 @@ static bool run_to(Avm1 *vm, uint32_t stop, bool *returned)
 			Avm1_setTarget(vm, &targetClip, baseScope, target);
 			break;
 		}
+		case 0x27: { /* StartDrag: target, lock, constrained, then bottom, right, top, left */
+			Any clip = target_of(vm, pop(vm), targetClip);
+			bool lock = any_to_bool(pop(vm)), in = any_to_num(pop(vm)) != 0;
+			Any box[4];
+			for (int i = 3; in && i >= 0; i--) {
+				box[i] = pop(vm);
+			}
+			drag_start(clip, lock, in ? box : NULL);
+			break;
+		}
+		case 0x28: /* EndDrag */
+			drag_stop(targetClip);
+			break;
 		case 0x25: /* RemoveSprite */
 			Avm1_removeSprite(vm, targetClip, pop(vm));
 			break;
@@ -2984,16 +3677,11 @@ static bool run_to(Avm1 *vm, uint32_t stop, bool *returned)
 				}
 				unsigned flags = vm->code[vm->at++];
 				play = (flags & 1) != 0;
-				Any arg = pop(vm);
-				frame = t ? frame_of(t, arg) : 0;
-				if ((flags & 2) != 0) {
-					if (end - vm->at < 2) {
-						return false;
-					}
-					if (frame > 0 && frame <= 65535) {
-						frame += rd16(vm->code + vm->at);
-					}
+				if ((flags & 2) != 0 && end - vm->at < 2) {
+					return false;
 				}
+				Avm1_gotoFrame2(vm, targetClip, pop(vm), play, (flags & 2) != 0 ? rd16(vm->code + vm->at) : 0);
+				break;
 			} else if (t != NULL) {
 				frame = t->current + (op == 4 ? 1 : -1);
 				if (frame < 1) {
@@ -3017,7 +3705,7 @@ static bool run_to(Avm1 *vm, uint32_t stop, bool *returned)
 			break;
 		}
 		case 0x34: /* GetTime */
-			push(vm, any_num(as3_getTimer()));
+			push(vm, any_num(as3_getTimerPolled(vm->steps)));
 			break;
 		case 0x06: case 0x07: { /* Play / Stop */
 			Avm1Timeline *t = timeline_of(targetClip);
@@ -3045,7 +3733,11 @@ static bool run_to(Avm1 *vm, uint32_t stop, bool *returned)
 				const char *s = (const char *)vm->code + vm->at;
 				const char *nul = vm->at < end ? memchr(s, 0, end - vm->at) : NULL;
 				if (nul == NULL) {
-					return false;
+					if (!whole_pool(vm, vm->at, n - i)) {
+						return false;
+					}
+					end = vm->length;
+					nul = memchr(s, 0, end - vm->at);
 				}
 				vm->at = (uint32_t)(nul - (const char *)vm->code) + 1;
 				List_push(pool, any_str(s));
@@ -3153,18 +3845,7 @@ static bool run_to(Avm1 *vm, uint32_t stop, bool *returned)
 			break;
 		case 0x15: { /* StringExtract: string, 1-based index, count (negative: to the end) */
 			Any count = pop(vm), index = pop(vm), s = pop(vm);
-			const char *str = Avm1_as1Str(s);
-			int32_t idx = AS3_INT(Avm1_as1Num(index));
-			int32_t cnt = AS3_INT(Avm1_as1Num(count));
-			int32_t len = as3_strlen(str);
-			int32_t start = idx >= 1 ? idx - 1 : 0;
-			if (start > len) {
-				start = len;
-			}
-			if (cnt < 0 || cnt > len - start) {
-				cnt = len - start;
-			}
-			push(vm, any_str(as3_str_substr(str, start, cnt)));
+			push(vm, Avm1_extract(s, index, count));
 			break;
 		}
 		case 0x21: { /* StringAdd */
@@ -3371,29 +4052,27 @@ static bool run_to(Avm1 *vm, uint32_t stop, bool *returned)
 			break;
 		}
 		case 0x94: { /* With: the object first in the scope for its body */
-			if (vm->at + 2 > end) {
+			/* after the record's Length field comes u16 body size and the body (a Body outside the declared payload,
+			   as Flash writes it: Length=2, then size, then body; Length covers both in older/other writers) */
+			if (vm->at + 2 > stop) {
 				return false;
 			}
 			uint32_t len = rd16(vm->code + vm->at);
-			vm->at += 2;
-			uint32_t bodyEnd = vm->at + len;
-			if (bodyEnd > vm->length) {
+			uint32_t bodyStart = vm->at + 2;
+			if (len > stop - bodyStart) {
 				return false;
 			}
+			uint32_t bodyEnd = bodyStart + len;
+			vm->at = bodyStart;
 			Any object = pop(vm);
 			if (object.tag == ANY_T_NULL || object.tag == ANY_T_UNDEF) {
 				vm->at = bodyEnd; /* Flash: with (null) runs nothing */
 				break;
 			}
-			vm->everWith = true;
-			As3Dict *saved = vm->scope;
-			As3Dict *w = Dict_new();
-			Dict_set(w, any_str(PROTO), any_obj(saved));
-			Dict_set(w, any_str(WITH), object);
-			AS3_STORE_WB(As3Dict *, vm->scope, w);
+			As3Dict *saved = Avm1_withEnter(vm, object);
 			bool returned = false;
 			bool ok = run_to(vm, bodyEnd, &returned);
-			AS3_STORE_WB(As3Dict *, vm->scope, saved);
+			Avm1_withLeave(vm, saved);
 			if (!ok) {
 				return false;
 			}
@@ -3571,28 +4250,24 @@ static bool run_to(Avm1 *vm, uint32_t stop, bool *returned)
 			vm->at = (uint32_t)target;
 			continue;
 		}
-		case 0x83: case 0x9A: { /* GetURL / GetURL2 */
-			const char *u, *t;
-			if (op == 0x83) {
-				u = rd_str(vm, end);
-				t = rd_str(vm, end);
-				if (u == NULL || t == NULL) {
-					return false;
-				}
-			} else {
-				t = any_to_str(pop(vm));
-				u = any_to_str(pop(vm));
+		case 0x83: { /* GetURL */
+			const char *u = rd_str(vm, end), *t = rd_str(vm, end);
+			if (u == NULL || t == NULL) {
+				return false;
 			}
-			if (u != NULL && strncmp(u, "FSCommand:", 10) == 0) {
-				if (vm->fsCommand != NULL) {
-					vm->fsCommand(u + 10, t != NULL ? t : "");
-				}
-			}
-			/* ADAPTATION: no external navigation on the console. */
+			Avm1_getURL(vm, u, t);
+			break;
+		}
+		case 0x9A: { /* GetURL2: the flags are the last byte of the action */
+			Any t = pop(vm), u = pop(vm);
+			Avm1_getURL2(vm, u, t, vm->at < end ? vm->code[vm->at] : 0);
 			break;
 		}
 		case 0x26: /* Trace */
 			as3_trace(any_String(pop(vm)));
+			break;
+		case 0x09: /* StopSounds */
+			stop_all_sounds(vm);
 			break;
 		case 0x08: /* ToggleQuality: the console draws at one quality */
 			break;
@@ -3609,18 +4284,7 @@ static bool run_to(Avm1 *vm, uint32_t stop, bool *returned)
 			break;
 		case 0x35: { /* MBStringExtract: as StringExtract */
 			Any count = pop(vm), index = pop(vm), s = pop(vm);
-			const char *str = Avm1_as1Str(s);
-			int32_t idx = AS3_INT(Avm1_as1Num(index));
-			int32_t cnt = AS3_INT(Avm1_as1Num(count));
-			int32_t len = as3_strlen(str);
-			int32_t start = idx >= 1 ? idx - 1 : 0;
-			if (start > len) {
-				start = len;
-			}
-			if (cnt < 0 || cnt > len - start) {
-				cnt = len - start;
-			}
-			push(vm, any_str(as3_str_substr(str, start, cnt)));
+			push(vm, Avm1_extract(s, index, count));
 			break;
 		}
 		case 0x32: case 0x36: { /* CharToAscii / MBCharToAscii: the code of the first character, 0 for "" */
@@ -3677,7 +4341,7 @@ static bool run_to(Avm1 *vm, uint32_t stop, bool *returned)
 		case 0x24: { /* CloneSprite: the source, the new name, the depth (+16384, as duplicateMovieClip writes) */
 			Any depth = pop(vm), name = pop(vm), source = pop(vm);
 			Any clip = target_of(vm, source, targetClip);
-			Any args[2] = {name, any_num(Avm1_as1Num(depth) - 16384)};
+			Any args[2] = {name, any_num(Avm1_as1Num(depth) + PLACED_DEPTH)};
 			if (is_dict(clip)) {
 				clip_duplicate(vm, clip, 2, args);
 			}
@@ -3816,7 +4480,7 @@ static void update_pose(Avm1 *vm, Any kid, const Avm1Place *pl)
 	}
 	Any container = display_of(kid);
 	if (container.tag == ANY_T_OBJ) {
-		Any next = vm->picture(pl->pictureId);
+		Any next = picture_of(vm, pl->pictureId);
 		if (next.tag == ANY_T_OBJ) {
 			Any old = Dict_gets(kid.u.p, "@poseObject");
 			if (old.tag == ANY_T_OBJ) {
@@ -3831,6 +4495,8 @@ static void update_pose(Avm1 *vm, Any kid, const Avm1Place *pl)
 
 static void apply_place(Any kid, const Avm1Place *place)
 {
+	bool wasPlacing = avm1_placing, mine = (((As3Dict *)kid.u.p)->clipMarks & CLIP_BY_SCRIPT) == 0;
+	avm1_placing = true;
 	if (place->events != NULL) {
 		Dict_set(kid.u.p, any_str("@events"), any_raw((void *)place));
 		Avm1Timeline *t = timeline_of(kid);
@@ -3842,21 +4508,34 @@ static void apply_place(Any kid, const Avm1Place *place)
 			}
 		}
 	}
-	if (place->alphaPlusOne) {
+	if (place->cxform != NULL && mine) {
+		Any disp = display_of(kid);
+		if (disp.tag == ANY_T_OBJ) {
+			/* RGB multipliers and offsets in the display object's colour transform; the alpha multiplier is
+			   set through _alpha below (Flash's AVM1 _alpha), and the alpha add term stays in the _ct row. */
+			As3List *ct = List_new();
+			for (int i = 0; i < 8; i++) {
+				List_push(ct, any_num(i == 3 ? 1.0 : (Number)place->cxform[i]));
+			}
+			Any arg = any_obj(ct);
+			dyn_callv(disp, "setOwnColorTransform", 1, &arg);
+		}
+	}
+	if (place->alphaPlusOne && mine) {
 		obj_set(kid, "_alpha", any_num((place->alphaPlusOne - 1) * (100.0 / 256)));
 	}
-	if (place->hasMatrix || place->id > 0) {
+	if ((place->hasMatrix || place->id > 0) && mine) {
 		obj_set(kid, "_x", any_num(place->x));
 		obj_set(kid, "_y", any_num(place->y));
 		if (place->hasSkew) {
-			Dict_set(kid.u.p, any_str("@skewed"), any_bool(true));
+			((As3Dict *)kid.u.p)->clipMarks |= CLIP_SKEWED;
 			Any disp = display_of(kid);
 			if (disp.tag == ANY_T_OBJ) {
 				Any args[4] = {any_num(place->ma), any_num(place->mb), any_num(place->mc), any_num(place->md)};
 				dyn_callv(disp, "setMatrix2x2", 4, args);
 			}
 		} else {
-			Dict_set(kid.u.p, any_str("@skewed"), ANY_UNDEF);
+			((As3Dict *)kid.u.p)->clipMarks &= (uint8_t)~CLIP_SKEWED;
 			obj_set(kid, "_xscale", any_num(place->sx * 100));
 			obj_set(kid, "_yscale", any_num(place->sy * 100));
 			obj_set(kid, "_rotation", any_num(place->rotation));
@@ -3879,7 +4558,7 @@ static void apply_place(Any kid, const Avm1Place *place)
 			dyn_callv(disp, "setMaskLayer", 0, NULL);
 		}
 	}
-	if (place->filterCount > 0 && place->filters != NULL) {
+	if (place->filters != NULL) { /* (an empty list: the move takes them away) */
 		Any prevF = Dict_gets(kid.u.p, "@filters");
 		if (prevF.tag != ANY_T_RAW || prevF.u.p != (void *)place->filters) {
 			Dict_set(kid.u.p, any_str("@filters"), any_raw((void *)place->filters));
@@ -3888,54 +4567,12 @@ static void apply_place(Any kid, const Avm1Place *place)
 				As3List *fl = List_new();
 				for (int i = 0; i < place->filterCount; i++) {
 					const Avm1Filter *f = &place->filters[i];
-					Any item = ANY_UNDEF;
-					if (f->kind == 0) {
-						const As3Class *cls = as3_class_named("DropShadowFilter");
-						if (cls != NULL) {
-							Any a[9] = {any_num(f->p[0]), any_num(f->p[1]), any_num(f->color), any_num(f->p[5]),
-								any_num(f->p[2]), any_num(f->p[3]), any_num(f->p[4]), any_num((int)f->p[6]),
-								any_bool((f->flags & 0x80) != 0)};
-							item = as3_newv(cls, 9, a);
-							if (item.tag == ANY_T_OBJ) {
-								dyn_set(item, "knockout", any_bool((f->flags & 0x40) != 0));
-								dyn_set(item, "hideObject", any_bool((f->flags & 0x20) == 0));
-							}
-						}
-					} else if (f->kind == 1) {
-						const As3Class *cls = as3_class_named("BlurFilter");
-						if (cls != NULL) {
-							Any a[3] = {any_num(f->p[0]), any_num(f->p[1]), any_num((int)f->p[2])};
-							item = as3_newv(cls, 3, a);
-						}
-					} else if (f->kind == 2) {
-						const As3Class *cls = as3_class_named("GlowFilter");
-						if (cls != NULL) {
-							Any a[7] = {any_num(f->color), any_num(f->p[0]), any_num(f->p[1]), any_num(f->p[2]),
-								any_num(f->p[3]), any_num((int)f->p[4]), any_bool((f->flags & 0x80) != 0)};
-							item = as3_newv(cls, 7, a);
-							if (item.tag == ANY_T_OBJ) {
-								dyn_set(item, "knockout", any_bool((f->flags & 0x40) != 0));
-							}
-						}
-					} else if (f->kind == 3) {
-						const As3Class *cls = as3_class_named("BevelFilter");
-						if (cls != NULL) {
-							Any a[10] = {any_num(f->p[0]), any_num(f->p[1]), any_num(f->color), any_num(f->p[2]),
-								any_num(f->color2), any_num(f->p[3]), any_num(f->p[4]), any_num(f->p[5]),
-								any_num(f->p[6]), any_num((int)f->p[7])};
-							item = as3_newv(cls, 10, a);
-						}
-					} else if (f->kind == 6 && f->matrix != NULL) {
-						const As3Class *cls = as3_class_named("ColorMatrixFilter");
-						if (cls != NULL) {
-							As3List *m = List_new();
-							for (int k = 0; k < 20; k++) {
-								List_push(m, any_num(f->matrix[k]));
-							}
-							Any ma = any_obj(m);
-							item = as3_newv(cls, 1, &ma);
-						}
+					As3List *values = List_new();
+					for (int k = 0; k < f->colors * 3 + f->numbers; k++) {
+						List_push(values, any_num(f->v[k]));
 					}
+					Any a[5] = {any_num(f->kind), any_num(f->quality), any_num(f->flags), any_num(f->colors), any_obj(values)};
+					Any item = flash_call("placedFilter", 5, a);
 					if (item.tag == ANY_T_OBJ) {
 						List_push(fl, item);
 					}
@@ -3944,6 +4581,7 @@ static void apply_place(Any kid, const Avm1Place *place)
 			}
 		}
 	}
+	avm1_placing = wasPlacing;
 }
 
 /* calls the clip's handler of that name (onLoad, onEnterFrame...), when it has one */
@@ -3962,8 +4600,105 @@ static void call_handler(Avm1 *vm, Any clip, const char *name)
 	call_value(vm, fn, clip, 0, NULL, &out);
 }
 
+/* where a clip of this depth goes among the parent's children on the stage (SWF depths may be sparse): after the live
+   siblings below it */
+static int place_among(Any parent, Any self, int depth)
+{
+	As3List *siblings = Dict_gets(parent.u.p, "@childlist").u.p;
+	int index = 0;
+	for (uint32_t i = 0; i < siblings->length; i++) {
+		Any other = LIST_AT(siblings, i);
+		Any alive, level, display;
+		if (is_dict(other) && other.u.p != self.u.p && own_member(other.u.p, "@alive", &alive) && alive.tag != ANY_T_UNDEF &&
+			own_member(other.u.p, "@depth", &level) && any_to_num(level) < depth &&
+			own_member(other.u.p, DISPLAY, &display)) {
+			index++;
+		}
+	}
+	return index;
+}
+
+/* Object.registerClass(linkage name, class): every clip of that symbol, attached or placed, is one of the class. null: no more */
+static Any object_registerClass(Avm1 *vm, Any thisArg, int argc, const Any *args)
+{
+	(void)thisArg;
+	const char *link = argc > 1 ? any_to_str(args[0]) : NULL;
+	for (int i = 0; link != NULL && i < vm->symbolCount; i++) {
+		if (strcmp(vm->symbols[i].name, link) == 0) {
+			if (vm->classes == NULL) {
+				AS3_STORE_WB(As3Dict *, vm->classes, Dict_new());
+			}
+			Dict_set(vm->classes, any_num(vm->symbols[i].id), is_function(args[1]) ? args[1] : ANY_NULL);
+			return any_bool(true);
+		}
+	}
+	return any_bool(false);
+}
+
+static Any class_of_symbol(Avm1 *vm, int id)
+{
+	return vm->classes == NULL ? ANY_UNDEF : Dict_get(vm->classes, any_num(id));
+}
+
 /* a child clip at a depth: made, bound by name, in the display list, its frame 1 run
    (data NULL: an empty clip) */
+/* What stands on a clip's first frame, and in the clips on it, without running a script of them. Flash has it there before the
+   init object of attachMovie and before onClipEvent(load): _width can be set and _root.a.b be read in them (@avm1_init_size) */
+static bool placingFirst = false;
+
+static void place_first(Avm1 *vm, Any kid)
+{
+	Avm1Timeline *t = timeline_of(kid);
+	if (t == NULL) {
+		return;
+	}
+	bool was = placingFirst;
+	placingFirst = true;
+	t->current = 1;
+	run_frame(vm, kid, t);
+	placingFirst = was;
+}
+
+/* The scripts of a clip that was made: hand-built DoInitAction, its load event and onLoad, then its frame 1 */
+static void clip_start(Avm1 *vm, Any kid, const Avm1ClipData *data)
+{
+	Avm1Timeline *t = timeline_of(kid);
+	bool ofClass = t != NULL && t->construct;
+	/* DoInitAction of hand-built data first (avm1c runs it from its frame: blockInit), then onLoad, then its frame 1 */
+	for (int i = 0; i < data->initCount; i++) {
+		run_block(vm, kid, data->init[i], data->initLength[i]);
+	}
+	if (ofClass) { /* its class runs in its first frame (run_frame), before its onLoad */
+		Avm1Clip_gotoAndPlay(vm, kid, 1);
+	}
+	clip_event(vm, kid, 1); /* Load */
+	call_handler(vm, kid, "onLoad");
+	if (!ofClass) {
+		Avm1Clip_gotoAndPlay(vm, kid, 1);
+	}
+}
+
+/* The children that place_first made start now, in the order they were placed; one may have been removed in the meantime */
+static void start_kids(Avm1 *vm, Any clip, Avm1Timeline *t)
+{
+	As3List *list = Dict_gets(clip.u.p, "@childlist").u.p;
+	while (t->kidsWait) {
+		t->kidsWait = false;
+		for (uint32_t i = 0; i < list->length; i++) {
+			Any kid = LIST_AT(list, i);
+			Avm1Timeline *k = is_dict(kid) ? timeline_of(kid) : NULL;
+			if (k == NULL || !k->waits) {
+				continue;
+			}
+			k->waits = false;
+			if (Dict_gets(kid.u.p, "@alive").tag != ANY_T_UNDEF) {
+				t->kidsWait = true; /* (its scripts can move the others in the list: once more from the start) */
+				clip_start(vm, kid, Dict_gets(kid.u.p, "@data").u.p);
+			}
+		}
+	}
+}
+
 static Any make_child(Avm1 *vm, Any parent, const char *name, int depth, const Avm1ClipData *data, const Avm1Place *place, Any init, Any artwork)
 {
 	if (!is_dict(parent) || !is_dict(Dict_gets(parent.u.p, "@children"))) {
@@ -3977,21 +4712,21 @@ static Any make_child(Avm1 *vm, Any parent, const char *name, int depth, const A
 		remove_child(vm, oldAtDepth); /* a new child at an occupied depth replaces the old one */
 	}
 	Any kid = clip_setup(vm, Dict_new(), parent, name, artwork);
+	Any kidClass = data != NULL ? class_of_symbol(vm, data->id) : ANY_UNDEF;
+	if (kidClass.tag == ANY_T_OBJ) {
+		Dict_set(kid.u.p, any_str(PROTO), obj_get(kidClass, "prototype"));
+	}
 	if (!data && !place) {
 		/* An empty dynamic clip can still have EnterFrame and children. */
 		Avm1Clip_setTimeline(kid, 1, NULL, NULL, NULL, NULL, NULL, 0);
 	}
 	if (data != NULL) {
-		Avm1Clip_setTimeline(kid, data->frameCount, data->frameFirst, data->code, data->length,
-			data->labels, data->places, data->placeCount);
+		clip_timeline_of(kid, data);
 		Avm1Timeline *kt = timeline_of(kid);
 		if (kt != NULL) {
-			kt->clipId = data->id;
-			kt->blockInit = data->blockInit;
-			kt->sounds = data->sounds;
-			kt->soundCount = data->soundCount;
-			kt->streamStartFrame = data->streamStartFrame;
-			kt->streamVoice = -1;
+			AS3_STORE_WB(Avm1Loaded *, kt->from, vm->from);
+			clip_tell_url(vm, kid);
+			kt->construct = kidClass.tag == ANY_T_OBJ;
 		}
 	}
 	Dict_set(kid.u.p, any_str("@depth"), any_num(depth));
@@ -4001,27 +4736,23 @@ static Any make_child(Avm1 *vm, Any parent, const char *name, int depth, const A
 	List_push(Dict_gets(parent.u.p, "@childlist").u.p, kid);
 	Any pd = display_of(parent), kd = display_of(kid);
 	if (pd.tag == ANY_T_OBJ && kd.tag == ANY_T_OBJ) {
-		/* SWF depths may be sparse. Count live siblings below this one,
-		   keeping the separate execution list in placement order. */
-		As3List *siblings = Dict_gets(parent.u.p, "@childlist").u.p;
-		int index = 0;
-		for (uint32_t i = 0; i + 1 < siblings->length; i++) {
-			Any other = LIST_AT(siblings, i);
-			Any alive, level, display;
-			if (is_dict(other) && own_member(other.u.p, "@alive", &alive) && alive.tag != ANY_T_UNDEF &&
-				own_member(other.u.p, "@depth", &level) && any_to_num(level) < depth &&
-				own_member(other.u.p, DISPLAY, &display)) {
-				index++;
-			}
-		}
-		Any args[2] = { kd, any_num(index) };
+		Any args[2] = { kd, any_num(place_among(parent, kid, depth)) }; /* (@childlist, what runs, stays in placement order) */
 		dyn_callv(pd, "addChildAt", 2, args);
 	}
 	if (place != NULL) {
 		Dict_set(kid.u.p, any_str("@placement"), any_raw((void *)place));
+		((As3Dict *)kid.u.p)->clipMarks |= CLIP_PLACED;
 		apply_place(kid, place);
 	}
 	if (data != NULL) {
+		place_first(vm, kid);
+		if (placingFirst) {
+			Avm1Timeline *mine = timeline_of(kid), *above = timeline_of(parent);
+			if (mine != NULL && above != NULL) {
+				mine->waits = above->kidsWait = true;
+				return kid;
+			}
+		}
 		if (is_dict(init)) {
 			As3Dict *d = init.u.p;
 			for (uint32_t i = 0; i < d->length; i++) {
@@ -4031,14 +4762,7 @@ static Any make_child(Avm1 *vm, Any parent, const char *name, int depth, const A
 				}
 			}
 		}
-		/* DoInitAction of hand-built data first (avm1c runs it from its frame: blockInit), then onLoad, then
-		   its frame 1 */
-		for (int i = 0; i < data->initCount; i++) {
-			run_block(vm, kid, data->init[i], data->initLength[i]);
-		}
-		clip_event(vm, kid, 1); /* Load */
-		call_handler(vm, kid, "onLoad");
-		Avm1Clip_gotoAndPlay(vm, kid, 1);
+		clip_start(vm, kid, data);
 	}
 	return kid;
 }
@@ -4061,7 +4785,9 @@ static void remove_child(Avm1 *vm, Any clip)
 	if (nm != NULL) {
 		Dict_set(parent.u.p, any_str(nm), ANY_UNDEF);
 	}
+	call_handler(vm, clip, "onUnload");
 	Dict_set(clip.u.p, any_str("@alive"), ANY_UNDEF);
+	vm->removals++;
 	Avm1Timeline *kt = timeline_of(clip);
 	if (kt != NULL) {
 		kt->alive = false;
@@ -4127,7 +4853,7 @@ static void sync_clip_masks(Any clip, Avm1Timeline *t)
 		AS3_STORE_WB_ANY(items[j].kid, it.kid);
 		AS3_STORE_WB_ANY(items[j].disp, it.disp);
 	}
-	int clipTo = 0;
+	int clipTo = INT32_MIN;
 	Any maskDisp = ANY_NULL;
 	bool anyClip = false;
 	for (int i = 0; i < count; i++) {
@@ -4145,7 +4871,7 @@ static void sync_clip_masks(Any clip, Avm1Timeline *t)
 		}
 		if (items[i].clipDepth > 0) {
 			maskDisp = items[i].disp;
-			clipTo = items[i].clipDepth;
+			clipTo = items[i].clipDepth + PLACED_DEPTH;
 			anyClip = true;
 		}
 	}
@@ -4172,61 +4898,303 @@ static uint16_t button_condition(const char *handler)
 	if (strcmp(handler, "onReleaseOutside") == 0) {
 		return 1 << 6; /* OUT_DOWN_TO_IDLE */
 	}
+	if (strcmp(handler, "onDragOut") == 0) {
+		return 1 << 4; /* OVER_DOWN_TO_OUT_DOWN */
+	}
+	if (strcmp(handler, "onDragOver") == 0) {
+		return 1 << 5; /* OUT_DOWN_TO_OVER_DOWN */
+	}
 	return 0;
 }
 
-/* The display event -> AS2 handler bridge: the AS3 listener is a function value made
-   from a C thunk (any_fn3), with the display object as its self. */
-static Any avm1_event_call(void *self, const char *handler)
+static const struct { const char *name; uint32_t flag; } MOUSE_HANDLERS[] = { /* the flag: SWF19 ClipEventFlags */
+	{"onPress", 0x400}, {"onRelease", 0x800}, {"onReleaseOutside", 0x1000}, {"onRollOver", 0x2000}, {"onRollOut", 0x4000},
+	{"onDragOver", 0x8000}, {"onDragOut", 0x10000}};
+enum { MOUSE_HANDLER_COUNT = sizeof MOUSE_HANDLERS / sizeof *MOUSE_HANDLERS, MOUSE_FLAGS = 0x1FC00 };
+
+static bool alive(Any clip)
 {
-	Any display = self != NULL ? any_obj(self) : ANY_UNDEF;
-	Any clip = obj_get(display, "@avm1clip");
-	Any vmAny = obj_get(clip, "@vm");
-	if (clip.tag != ANY_T_OBJ || vmAny.tag != ANY_T_RAW) {
-		return ANY_UNDEF;
+	return is_dict(clip) && Dict_gets(clip.u.p, "@alive").tag != ANY_T_UNDEF;
+}
+
+/* does this clip act as a button: it is one, or has a mouse handler; enabled = false: not */
+static bool button_mode(Any clip)
+{
+	Any enabled = obj_get(clip, "enabled");
+	if (enabled.tag != ANY_T_UNDEF && !any_to_bool(enabled)) {
+		return false;
 	}
-	Avm1 *vm2 = (Avm1 *)vmAny.u.p;
+	if (Dict_gets(clip.u.p, "@button").tag == ANY_T_RAW) {
+		return true;
+	}
+	Any events = Dict_gets(clip.u.p, "@events");
+	if (events.tag == ANY_T_RAW) {
+		const Avm1Place *place = events.u.p;
+		for (int i = 0; i < place->eventCount; i++) {
+			if (place->events[i].flags & MOUSE_FLAGS) {
+				return true;
+			}
+		}
+	}
+	for (int i = 0; i < MOUSE_HANDLER_COUNT; i++) {
+		if (is_function(obj_get(clip, MOUSE_HANDLERS[i].name))) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* the clip that gets the mouse of this display object: the outermost one around it that acts as a button (Flash: what is
+   inside such a clip gets nothing); undefined: none */
+static Any mouse_owner(Any display)
+{
+	Any clip = ANY_UNDEF, owner = ANY_UNDEF;
+	for (int i = 0; i < 64 && display.tag == ANY_T_OBJ && !is_dict(clip); i++) {
+		clip = dyn_has(display, any_str("@avm1clip")) ? obj_get(display, "@avm1clip") : ANY_UNDEF; /* (a button has none) */
+		display = dyn_get(display, "parent");
+	}
+	for (int i = 0; i < 256 && is_dict(clip); i++) {
+		if (button_mode(clip)) {
+			owner = clip;
+		}
+		clip = Dict_gets(clip.u.p, "_parent");
+	}
+	return owner;
+}
+
+/* DisplayObjectContainer.takesMouse: may the mouse go to this object; else it goes on to what is behind it. An input text takes it */
+static Any avm1_takes_mouse(void *self, int argc, const Any *argv)
+{
+	(void)self;
+	if (argc < 1 || argv[0].tag != ANY_T_OBJ) {
+		return any_bool(false);
+	}
+	const As3Class *text = as3_class_named("TextField");
+	if (text != NULL && as3_is(argv[0].u.p, text)) {
+		Any type = dyn_get(argv[0], "type");
+		if (type.tag == ANY_T_STR && strcmp(type.u.s, "input") == 0) {
+			return any_bool(true);
+		}
+	}
+	return any_bool(is_dict(mouse_owner(argv[0])));
+}
+
+void Avm1Movie_ownMouse(bool on)
+{
+	const As3Class *container = as3_class_named("DisplayObjectContainer");
+	if (container != NULL) {
+		dyn_set(any_class(container), "takesMouse", on ? any_fn3(NULL, (void *)avm1_takes_mouse, avm1_takes_mouse) : ANY_NULL);
+	}
+}
+
+/* one mouse event of a clip: a button's records, the clip's own events (onClipEvent), its handler */
+static void mouse_fire(Avm1 *vm2, Any clip, const char *handler)
+{
+	if (!alive(clip)) {
+		return;
+	}
 	Any btn = Dict_gets(clip.u.p, "@button");
-	if (btn.tag == ANY_T_RAW) { /* a button: its action records for this event */
+	if (btn.tag == ANY_T_RAW) { /* a button: its action records for this event, run in the clip that holds it (Flash) */
+		Any holder = Dict_gets(clip.u.p, "_parent");
+		if (!is_dict(holder)) {
+			holder = clip;
+		}
 		const Avm1ButtonData *bd = btn.u.p;
 		uint16_t cond = button_condition(handler);
 		for (int i = 0; i < bd->recordCount; i++) {
 			if ((bd->conditions[i] & cond) != 0) {
-				run_block(vm2, clip, bd->code[i], bd->length[i]);
+				run_block(vm2, holder, bd->code[i], bd->length[i]);
 			}
 		}
 	}
+	for (int i = 0; i < MOUSE_HANDLER_COUNT; i++) {
+		if (strcmp(MOUSE_HANDLERS[i].name, handler) == 0) {
+			clip_event(vm2, clip, MOUSE_HANDLERS[i].flag);
+		}
+	}
 	Any fn = obj_get(clip, handler);
-	if (!is_function(fn)) {
+	Any out;
+	if (is_function(fn)) {
+		call_value(vm2, fn, clip, 0, NULL, &out);
+	}
+}
+
+static bool same_clip(Any a, Any b)
+{
+	return is_dict(a) && is_dict(b) && a.u.p == b.u.p;
+}
+
+/* the mouse is over this clip now (undefined: over none that takes it) */
+static void mouse_now_over(Avm1 *vm, Any owner)
+{
+	Any was = vm->overClip;
+	if (same_clip(was, owner) || (!is_dict(was) && !is_dict(owner))) {
+		return;
+	}
+	AS3_STORE_WB_ANY(vm->overClip, owner);
+	if (!is_dict(vm->pressedClip)) {
+		mouse_fire(vm, was, "onRollOut");
+		mouse_fire(vm, owner, "onRollOver");
+	} else if (same_clip(was, vm->pressedClip)) {
+		mouse_fire(vm, was, "onDragOut");
+	} else if (same_clip(owner, vm->pressedClip)) {
+		mouse_fire(vm, owner, "onDragOver");
+	}
+}
+
+/* The mouse events of the whole movie, heard at the root's display object, where they bubble to: each goes to one clip
+   (mouse_owner). A release counts only on the clip that was pressed. One listener for the movie, not four for every clip. */
+static Any avm1_on_mouse(void *self, int argc, const Any *argv)
+{
+	Any root = self != NULL ? obj_get(any_obj(self), "@avm1clip") : ANY_UNDEF;
+	Any vmAny = obj_get(root, "@vm");
+	if (!is_dict(root) || vmAny.tag != ANY_T_RAW || argc < 1 || argv[0].tag != ANY_T_OBJ) {
 		return ANY_UNDEF;
 	}
-	Any out;
-	call_value(vm2, fn, clip, 0, NULL, &out);
+	Avm1 *vm = vmAny.u.p;
+	Any type = dyn_get(argv[0], "type");
+	const char *name = type.tag == ANY_T_STR ? type.u.s : "";
+	if (strcmp(name, "mouseOut") == 0) { /* (to where it goes now; a mouseOver follows when something is there) */
+		mouse_now_over(vm, mouse_owner(dyn_get(argv[0], "relatedObject")));
+		return ANY_UNDEF;
+	}
+	Any owner = mouse_owner(dyn_get(argv[0], "target"));
+	if (strcmp(name, "mouseOver") == 0) {
+		mouse_now_over(vm, owner);
+	} else if (strcmp(name, "mouseDown") == 0) {
+		AS3_STORE_WB_ANY(vm->pressedClip, owner);
+		mouse_fire(vm, owner, "onPress");
+	} else if (strcmp(name, "mouseUp") == 0) {
+		if (same_clip(owner, vm->pressedClip)) {
+			vm->pressedClip = ANY_UNDEF;
+			mouse_fire(vm, owner, "onRelease");
+		} else {
+			Avm1Movie_mouseOutside(vm);
+			mouse_fire(vm, owner, "onRollOver");
+		}
+	}
 	return ANY_UNDEF;
 }
 
-static Any avm1_on_press(void *self, int argc, const Any *argv)
+static void list_buttons(Any clip, const char *path, Any stage, void (*found)(const char *, const char *, Number, Number, Number, Number))
 {
-	(void)argc, (void)argv;
-	return avm1_event_call(self, "onPress");
+	As3List *kids = is_dict(clip) ? Dict_gets(clip.u.p, "@childlist").u.p : NULL;
+	Any disp = is_dict(clip) ? Dict_gets(clip.u.p, DISPLAY) : ANY_UNDEF;
+	if (!alive(clip) || disp.tag != ANY_T_OBJ || !any_to_bool(dyn_get(disp, "visible"))) {
+		return;
+	}
+	if (button_mode(clip)) {
+		Any box = dyn_callv(disp, "getBounds", 1, &stage);
+		if (box.tag != ANY_T_UNDEF && box.tag != ANY_T_NULL && any_to_num(dyn_get(box, "width")) > 0) {
+			found(path, "", any_to_num(dyn_get(box, "x")), any_to_num(dyn_get(box, "y")), any_to_num(dyn_get(box, "width")), any_to_num(dyn_get(box, "height")));
+		}
+		return; /* (what is inside gets nothing) */
+	}
+	for (uint32_t i = 0; kids != NULL && i < kids->length; i++) {
+		Any kid = LIST_AT(kids, i);
+		if (is_dict(kid)) {
+			char longer[300];
+			snprintf(longer, sizeof longer, "%s.%s", path, any_to_str(obj_get(kid, "_name")));
+			list_buttons(kid, longer, stage, found);
+		}
+	}
 }
 
-static Any avm1_on_release(void *self, int argc, const Any *argv)
+void Avm1Movie_buttons(Any root, void (*found)(const char *path, const char *text, Number x, Number y, Number w, Number h))
 {
-	(void)argc, (void)argv;
-	return avm1_event_call(self, "onRelease");
+	Any disp = is_dict(root) ? Dict_gets(root.u.p, DISPLAY) : ANY_UNDEF;
+	if (disp.tag == ANY_T_OBJ) {
+		list_buttons(root, "", dyn_get(disp, "stage"), found);
+	}
 }
 
-static Any avm1_on_roll_over(void *self, int argc, const Any *argv)
+static Any find_named(Any clip, const char *path, const char *name)
 {
-	(void)argc, (void)argv;
-	return avm1_event_call(self, "onRollOver");
+	As3List *kids = is_dict(clip) ? Dict_gets(clip.u.p, "@childlist").u.p : NULL;
+	Any disp = is_dict(clip) ? Dict_gets(clip.u.p, DISPLAY) : ANY_UNDEF;
+	if (!alive(clip) || disp.tag != ANY_T_OBJ || !any_to_bool(dyn_get(disp, "visible"))) {
+		return ANY_UNDEF;
+	}
+	size_t have = strlen(path), want = strlen(name);
+	if (have > want && path[have - want - 1] == '.' && strcmp(path + have - want, name) == 0) {
+		return clip;
+	}
+	for (uint32_t i = 0; kids != NULL && i < kids->length; i++) {
+		Any kid = LIST_AT(kids, i);
+		if (is_dict(kid)) {
+			char longer[300];
+			snprintf(longer, sizeof longer, "%s.%s", path, any_to_str(obj_get(kid, "_name")));
+			Any found = find_named(kid, longer, name);
+			if (is_dict(found)) {
+				return found;
+			}
+		}
+	}
+	return ANY_UNDEF;
 }
 
-static Any avm1_on_roll_out(void *self, int argc, const Any *argv)
+Any Avm1Movie_find(Any root, const char *name)
 {
-	(void)argc, (void)argv;
-	return avm1_event_call(self, "onRollOut");
+	return find_named(root, "", name);
+}
+
+static bool reaches(Any stage, Any clip, Number x, Number y)
+{
+	Any at[2] = {any_num(x), any_num(y)};
+	Any hit = dyn_callv(stage, "mouseTargetAt", 2, at);
+	return hit.tag == ANY_T_OBJ && same_clip(mouse_owner(hit), clip);
+}
+
+bool Avm1Movie_pointOn(Any root, Any clip, Number *x, Number *y)
+{
+	Any disp = is_dict(clip) ? Dict_gets(clip.u.p, DISPLAY) : ANY_UNDEF;
+	Any rootDisp = is_dict(root) ? Dict_gets(root.u.p, DISPLAY) : ANY_UNDEF;
+	if (!alive(clip) || disp.tag != ANY_T_OBJ || rootDisp.tag != ANY_T_OBJ) {
+		return false;
+	}
+	Any stage = dyn_get(rootDisp, "stage");
+	Any box = dyn_callv(disp, "getBounds", 1, &stage);
+	if (box.tag == ANY_T_UNDEF || box.tag == ANY_T_NULL) {
+		return false;
+	}
+	Number bx = any_to_num(dyn_get(box, "x")), by = any_to_num(dyn_get(box, "y"));
+	Number bw = any_to_num(dyn_get(box, "width")), bh = any_to_num(dyn_get(box, "height"));
+	enum { SIDE = 9 };
+	Number best = -1;
+	for (int row = 0; row < SIDE; row++) {
+		for (int col = 0; col < SIDE; col++) {
+			Number fx = (col + 0.5) / SIDE - 0.5, fy = (row + 0.5) / SIDE - 0.5; /* (the middle first in worth) */
+			Number far = fx * fx + fy * fy;
+			if (best >= 0 && far >= best) {
+				continue;
+			}
+			if (reaches(stage, clip, bx + bw * (fx + 0.5), by + bh * (fy + 0.5))) {
+				best = far, *x = bx + bw * (fx + 0.5), *y = by + bh * (fy + 0.5);
+			}
+		}
+	}
+	/* the middle of what can be reached around that point: a pixel of the lower screen is several of the stage's */
+	for (int side = 0; best >= 0 && side < 2; side++) {
+		Number less = 0, more = 0;
+		while (less < 200 && reaches(stage, clip, *x - (side == 0 ? less + 2 : 0), *y - (side == 1 ? less + 2 : 0))) {
+			less += 2;
+		}
+		while (more < 200 && reaches(stage, clip, *x + (side == 0 ? more + 2 : 0), *y + (side == 1 ? more + 2 : 0))) {
+			more += 2;
+		}
+		Number mx = *x + (side == 0 ? (more - less) / 2 : 0), my = *y + (side == 1 ? (more - less) / 2 : 0);
+		if (reaches(stage, clip, mx, my)) {
+			*x = mx, *y = my;
+		}
+	}
+	return best >= 0;
+}
+
+void Avm1Movie_mouseOutside(Avm1 *vm)
+{
+	Any was = vm->pressedClip;
+	vm->pressedClip = ANY_UNDEF;
+	mouse_fire(vm, was, "onReleaseOutside");
 }
 
 /* the AS2 selection getters: the AS3 TextField's properties */
@@ -4280,11 +5248,11 @@ static Any clip_removeTextField(Avm1 *vm, Any thisArg, int argc, const Any *args
 /* MovieClip.removeMovieClip() */static Any clip_remove(Avm1 *vm, Any thisArg, int argc, const Any *args)
 {
 	(void)argc, (void)args;
-	remove_child(vm, thisArg);
+	Avm1_removeSprite(vm, ANY_UNDEF, thisArg);
 	return ANY_UNDEF;
 }
 
-/* MovieClip.duplicateMovieClip(name, depth): a copy of the clip (its timeline data and frame) */
+/* MovieClip.duplicateMovieClip(name, depth[, init object]): a copy of the clip (its timeline data and frame) */
 static Any clip_duplicate(Avm1 *vm, Any thisArg, int argc, const Any *args)
 {
 	const char *name = argc > 0 ? any_to_str(args[0]) : NULL;
@@ -4298,9 +5266,12 @@ static Any clip_duplicate(Avm1 *vm, Any thisArg, int argc, const Any *args)
 	}
 	Any d = is_dict(thisArg) ? Dict_gets(thisArg.u.p, "@data") : ANY_UNDEF;
 	const Avm1ClipData *data = d.tag == ANY_T_RAW ? d.u.p : NULL;
-	Any kid = make_child(vm, parent, name, depth, data, NULL, ANY_UNDEF, ANY_UNDEF);
-	Avm1Timeline *src = timeline_of(thisArg), *dst = timeline_of(kid);
-	if (src != NULL && dst != NULL) {
+	Avm1Timeline *src = timeline_of(thisArg);
+	Avm1Loaded *saved = movie_enter(vm, src != NULL ? src->from : vm->from);
+	Any kid = make_child(vm, parent, name, depth, data, NULL, argc > 2 ? args[2] : ANY_UNDEF, ANY_UNDEF);
+	movie_enter(vm, saved);
+	Avm1Timeline *dst = timeline_of(kid);
+	if (src != NULL && dst != NULL && data != NULL) {
 		dst->current = src->current;
 		run_frame(vm, kid, dst);
 	}
@@ -4317,10 +5288,28 @@ static Any clip_swapDepths(Avm1 *vm, Any thisArg, int argc, const Any *args)
 	}
 	As3Dict *kids = Dict_gets(parent.u.p, "@children").u.p;
 	Any other = args[0];
+	int d1 = (int)any_to_num(Dict_gets(thisArg.u.p, "@depth"));
 	if (other.tag != ANY_T_OBJ) { /* a depth number */
-		char keyBuf[16];
-		bool keyStatic = false;
-		other = Dict_gets(kids, depth_key_str((int)any_to_num(other), keyBuf, &keyStatic));
+		Number wanted = any_to_num(other);
+		char k1Buf[16], k2Buf[16];
+		bool k1Static = false, k2Static = false;
+		if (!(wanted >= PLACED_DEPTH && wanted <= 2130690045)) { /* (Flash's own limits) */
+			return ANY_UNDEF;
+		}
+		const char *k2 = depth_key_str((int)wanted, k2Buf, &k2Static);
+		other = Dict_gets(kids, k2);
+		if (!is_dict(other) || Dict_gets(other.u.p, "@alive").tag == ANY_T_UNDEF) { /* nobody is there: it moves */
+			const char *k1 = depth_key_str(d1, k1Buf, &k1Static);
+			Dict_set(kids, any_str(k1Static ? k1 : as3_strdup(k1)), ANY_UNDEF);
+			Dict_set(kids, any_str(k2Static ? k2 : as3_strdup(k2)), thisArg);
+			Dict_set(thisArg.u.p, any_str("@depth"), any_num((int)wanted));
+			Any at[2] = { display_of(thisArg), any_num(place_among(parent, thisArg, (int)wanted)) };
+			Any holder = display_of(parent);
+			if (holder.tag == ANY_T_OBJ && at[0].tag == ANY_T_OBJ) {
+				dyn_callv(holder, "setChildIndex", 2, at);
+			}
+			return ANY_UNDEF;
+		}
 	}
 	if (other.tag != ANY_T_OBJ) {
 		return ANY_UNDEF;
@@ -4329,7 +5318,6 @@ static Any clip_swapDepths(Avm1 *vm, Any thisArg, int argc, const Any *args)
 	if (p2.tag != ANY_T_OBJ || p2.u.p != parent.u.p) {
 		return ANY_UNDEF; /* only siblings */
 	}
-	int d1 = (int)any_to_num(Dict_gets(thisArg.u.p, "@depth"));
 	int d2 = (int)any_to_num(Dict_gets(other.u.p, "@depth"));
 	if (d1 == d2) {
 		return ANY_UNDEF;
@@ -4391,7 +5379,7 @@ static Any clip_createTextField(Avm1 *vm, Any thisArg, int argc, const Any *args
 	return kid;
 }
 
-/* MovieClip.attachMovie(linkage, name, depth) */static Any clip_attach(Avm1 *vm, Any thisArg, int argc, const Any *args)
+static Any attach_symbol(Avm1 *vm, Any thisArg, int argc, const Any *args)
 {
 	const char *link = argc > 0 ? any_to_str(args[0]) : NULL;
 	const char *name = argc > 1 ? any_to_str(args[1]) : NULL;
@@ -4414,6 +5402,16 @@ static Any clip_createTextField(Avm1 *vm, Any thisArg, int argc, const Any *args
 	return ANY_UNDEF;
 }
 
+/* MovieClip.attachMovie(linkage, name, depth): a symbol of the SWF that the clip is of */
+static Any clip_attach(Avm1 *vm, Any thisArg, int argc, const Any *args)
+{
+	Avm1Timeline *t = timeline_of(thisArg);
+	Avm1Loaded *saved = movie_enter(vm, t != NULL ? t->from : vm->from);
+	Any made = attach_symbol(vm, thisArg, argc, args);
+	movie_enter(vm, saved);
+	return made;
+}
+
 static const Avm1TextVar *find_text_var(const Avm1 *vm, int id)
 {
 	int lo = 0, hi = vm->textVarCount - 1;
@@ -4432,7 +5430,7 @@ static const Avm1TextVar *find_text_var(const Avm1 *vm, int id)
 	return NULL;
 }
 
-static void sync_text_var(Avm1 *vm, Any kid)
+static void sync_text_var(Avm1 *vm, Any kid, bool placed)
 {
 	if (!is_dict(kid)) {
 		return;
@@ -4447,6 +5445,14 @@ static void sync_text_var(Avm1 *vm, Any kid)
 	As3Dict *savedScope = vm->scope;
 	AS3_STORE_WB(As3Dict *, vm->scope, parent.u.p);
 	Any val = var_get(vm, varAny.u.s);
+	if (val.tag == ANY_T_UNDEF && placed) {
+		/* Flash makes the variable, with the text the field was drawn with (none: it stays undefined) */
+		Any own = dyn_get(tf, "text");
+		if (own.tag == ANY_T_STR && own.u.s != NULL && own.u.s[0] != 0) {
+			var_set(vm, varAny.u.s, own);
+			Dict_set(kid.u.p, any_str("@textLast"), own);
+		}
+	}
 	AS3_STORE_WB(As3Dict *, vm->scope, savedScope);
 	if (val.tag == ANY_T_UNDEF) {
 		return;
@@ -4485,7 +5491,7 @@ static void sync_bound_texts(Avm1 *vm)
 			List_set(vm->boundTexts, (int32_t)kept, kid);
 		}
 		kept++;
-		sync_text_var(vm, kid);
+		sync_text_var(vm, kid, false);
 	}
 	if (kept < vm->boundTexts->length) {
 		List_setLength(vm->boundTexts, kept, ANY_UNDEF);
@@ -4493,7 +5499,89 @@ static void sync_bound_texts(Avm1 *vm)
 }
 
 /* runs the current frame's scripts with the clip as scope (its own stack) */
-static void run_frame(Avm1 *vm, Any clip, Avm1Timeline *t)
+/* the first of the timeline's places that is on this frame or a later one (they are in the order of their frames) */
+static int first_place(const Avm1Place *places, int count, int frame)
+{
+	int lo = 0, hi = count;
+	while (lo < hi) {
+		int mid = lo + (hi - lo) / 2;
+		if (places[mid].frame < frame) {
+			lo = mid + 1;
+		} else {
+			hi = mid;
+		}
+	}
+	return lo;
+}
+
+/* vm->soon for the pictures that the frames from .. to place, with those in frame 1 of the clips they place */
+static void tell_places(Avm1 *vm, const Avm1Place *places, int count, int from, int to, bool likely)
+{
+	uint8_t *told = vm->soonTold + (likely ? AVM1_IDS / 8 : 0);
+	for (int i = first_place(places, count, from); i < count && places[i].frame <= to; i++) {
+		int id = places[i].pictureId ? places[i].pictureId : places[i].id;
+		if (id <= 0 || id >= AVM1_IDS || (told[id >> 3] & (1u << (id & 7))) != 0) {
+			continue;
+		}
+		told[id >> 3] |= (uint8_t)(1u << (id & 7));
+		const Avm1ClipData *data = id < vm->librarySize ? vm->library[id] : NULL;
+		if (data != NULL) {
+			tell_places(vm, data->places, data->placeCount, 1, 1, likely);
+		} else {
+			vm->soon(id, likely);
+		}
+	}
+}
+
+static void tell_ahead(Avm1 *vm, const Avm1Timeline *t, int from, int to, bool likely)
+{
+	if (vm->soonTold == NULL) {
+		vm->soonTold = as3_alloc_atomic(AVM1_IDS / 4);
+		memset(vm->soonTold, 0, AVM1_IDS / 4);
+	}
+	tell_places(vm, t->places, t->placeCount, from, to, likely);
+}
+
+/* A clip that stands still, the movie or one a level or two below it, often holds the scenes of the game: a script sends it on
+   to the next (Lume: 1, 11, 21). What the next frame that places anything needs is told as likely */
+static void tell_likely(Avm1 *vm, Avm1Timeline *t, int levels)
+{
+	if (t->from != NULL) {
+		return; /* (the ids told are the game's own) */
+	}
+	if (!t->playing && t->likely != t->current && t->current < t->count) {
+		t->likely = t->current;
+		int next = first_place(t->places, t->placeCount, t->current + 1);
+		while (next < t->placeCount && t->places[next].id <= 0) {
+			next++;
+		}
+		if (next < t->placeCount) {
+			tell_ahead(vm, t, t->places[next].frame, t->places[next].frame, true);
+		}
+	}
+	for (uint32_t i = 0; levels > 0 && t->kidList != NULL && i < t->kidList->length; i++) {
+		Any kid = LIST_AT(t->kidList, i);
+		Avm1Timeline *k = is_dict(kid) ? timeline_of(kid) : NULL;
+		if (k != NULL && k->alive) {
+			tell_likely(vm, k, levels - 1);
+		}
+	}
+}
+
+/* The clip shows this frame now: what its next AVM1_AHEAD frames need. A jump tells nothing yet: most clips stop on the frame
+   they start with, and Lume keeps whole rooms so. Playing on, the first frame looks at all of them, then only the last is new */
+static void look_ahead(Avm1 *vm, Avm1Timeline *t, int frame, bool playedOn)
+{
+	bool first = !t->looked;
+	t->looked = playedOn;
+	if (!playedOn || vm->soon == NULL || t->from != NULL || t->placeCount == 0 || (!first && frame + AVM1_AHEAD > t->count)) {
+		return;
+	}
+	tell_ahead(vm, t, first ? frame + 1 : frame + AVM1_AHEAD, frame + AVM1_AHEAD, false);
+}
+
+
+static void run_frame_in(Avm1 *vm, Any clip, Avm1Timeline *t)
 {
 	/* only this frame's own DoActions wait: a child placed here runs its frame 1 as before */
 	bool queue = vm->queueGoto && vm->depth > 0;
@@ -4501,6 +5589,15 @@ static void run_frame(Avm1 *vm, Any clip, Avm1Timeline *t)
 	if (t->code == NULL || t->current < 1 || t->current > t->count) {
 		return;
 	}
+	if (t->kidsWait && !placingFirst) {
+		int asked = t->current;
+		start_kids(vm, clip, t);
+		if (t->current != asked) {
+			return; /* a child's script sent it on */
+		}
+	}
+	bool placed = t->placed && t->displayed == t->current; /* place_first did it: only the scripts are left */
+	t->placed = placingFirst;
 	Dict_set(clip.u.p, any_str("_currentframe"), any_num(t->current));
 	/* the frame's place objects: a sprite is made (its frame 1 runs), a depth is emptied */
 	As3Dict *kids = Dict_gets(clip.u.p, "@children").u.p;
@@ -4510,18 +5607,10 @@ static void run_frame(Avm1 *vm, Any clip, Avm1Timeline *t)
 	bool rewind = target < from;
 	bool seek = rewind || target > from + 1;
 	int start = rewind ? 1 : seek ? from + 1 : target;
-	int lo = 0, hi = t->placeCount;
-	while (lo < hi) {
-		int mid = lo + (hi - lo) / 2;
-		if (t->places[mid].frame < start) {
-			lo = mid + 1;
-		} else {
-			hi = mid;
-		}
-	}
+	int lo = first_place(t->places, t->placeCount, start);
 	int end = lo;
 	int maxDepth = 0;
-	while (end < t->placeCount && t->places[end].frame <= target) {
+	while (!placed && end < t->placeCount && t->places[end].frame <= target) {
 		if (t->places[end].depth > maxDepth) {
 			maxDepth = t->places[end].depth;
 		}
@@ -4539,6 +5628,14 @@ static void run_frame(Avm1 *vm, Any clip, Avm1Timeline *t)
 			}
 		}
 	}
+	if (t->blockInit != NULL && !queue && !placed) { /* the classes these frames define, before the clips they place (which can be of them);
+		   a running script's goto queues them below instead (Flash 32: the script's next lines run first) */
+		for (int32_t b = t->first[start - 1]; b < t->first[target] && target == t->current; b++) {
+			if (t->blockInit[b] >= 0) {
+				run_init_block(vm, clip, t, b);
+			}
+		}
+	}
 	if (rewind) {
 		As3List *list = Dict_gets(clip.u.p, "@childlist").u.p;
 		for (uint32_t i = 0; i < list->length; i++) {
@@ -4547,7 +5644,8 @@ static void run_frame(Avm1 *vm, Any clip, Avm1Timeline *t)
 				continue;
 			}
 			Any placed = Dict_gets(child.u.p, "@placement");
-			if (placed.tag == ANY_T_RAW && ((const Avm1Place *)placed.u.p)->frame > target) {
+			if (placed.tag == ANY_T_RAW && ((const Avm1Place *)placed.u.p)->frame > target &&
+				any_to_num(Dict_gets(child.u.p, "@depth")) < 0) { /* (one that swapDepths took from the timeline stays) */
 				remove_child(vm, child);
 			}
 		}
@@ -4565,7 +5663,7 @@ static void run_frame(Avm1 *vm, Any clip, Avm1Timeline *t)
 		}
 		char depthBuf[16];
 		bool depthStatic = false;
-		const char *depthKey = depth_key_str(pl->depth, depthBuf, &depthStatic);
+		const char *depthKey = depth_key_str(pl->depth + PLACED_DEPTH, depthBuf, &depthStatic);
 		Any old = Dict_gets(kids, depthKey);
 		if (pl->id == -1) {
 			if (old.tag == ANY_T_OBJ) {
@@ -4627,7 +5725,7 @@ static void run_frame(Avm1 *vm, Any clip, Avm1Timeline *t)
 		}
 		Any picture = ANY_UNDEF;
 		if (data == NULL && vm->picture != NULL) {
-			picture = vm->picture(pl->pictureId ? pl->pictureId : pl->id);
+			picture = picture_of(vm, pl->pictureId ? pl->pictureId : pl->id);
 		}
 		if (data == NULL && button == NULL && picture.tag != ANY_T_OBJ) {
 			continue;
@@ -4646,7 +5744,8 @@ static void run_frame(Avm1 *vm, Any clip, Avm1Timeline *t)
 		bool direct = picture.tag == ANY_T_OBJ && !button && !pl->pictureId && !pl->name &&
 			!pl->eventCount && !pl->clipDepth && !pl->filterCount && !pl->blend &&
 			((As3Object *)picture.u.p)->klass == as3_class_named("SwfShape");
-		Any kid = make_child(vm, clip, name, pl->depth, data, pl, ANY_UNDEF, direct ? picture : ANY_UNDEF);
+		Any kid = make_child(vm, clip, name, pl->depth + PLACED_DEPTH, data, pl, ANY_UNDEF, direct ? picture : ANY_UNDEF);
+		avm1_placing = true;
 		if (inheritPos && kid.tag == ANY_T_OBJ) {
 			obj_set(kid, "_x", any_num(savedX));
 			obj_set(kid, "_y", any_num(savedY));
@@ -4657,6 +5756,7 @@ static void run_frame(Avm1 *vm, Any clip, Avm1Timeline *t)
 		if (inheritAlpha && kid.tag == ANY_T_OBJ) {
 			obj_set(kid, "_alpha", any_num(savedAlpha));
 		}
+		avm1_placing = false;
 		if (!direct && picture.tag == ANY_T_OBJ) {
 			Any container = display_of(kid);
 			if (container.tag == ANY_T_OBJ) {
@@ -4675,7 +5775,7 @@ static void run_frame(Avm1 *vm, Any clip, Avm1Timeline *t)
 					Dict_set(kid.u.p, any_str("@textHtml"), any_bool(tv->isHtml));
 					Dict_set(kid.u.p, any_str("@textParent"), clip);
 					List_push(vm->boundTexts, kid);
-					sync_text_var(vm, kid);
+					sync_text_var(vm, kid, true);
 				}
 			}
 		}
@@ -4686,13 +5786,17 @@ static void run_frame(Avm1 *vm, Any clip, Avm1Timeline *t)
 	if (t->hasClipMask) {
 		sync_clip_masks(clip, t);
 	}
+	if (placingFirst) {
+		return;
+	}
+	look_ahead(vm, t, target, target == from + 1 && target > 1);
 	int frame = target;
 	if (!seek && vm->sound != NULL) {
 		if (t->streamStartFrame > 0 && frame == t->streamStartFrame && t->streamVoice < 0 &&
 			vm->sound->load != NULL && vm->sound->play != NULL) {
 			char sname[32];
 			fmt_prefix_int(sname, sizeof sname, "stream_", t->clipId);
-			int sid = vm->sound->load(sname);
+			int sid = sound_of(vm, sname, 0);
 			if (sid >= 0) {
 				t->streamVoice = vm->sound->play(sid, 0, 1, 100, 0);
 			}
@@ -4707,6 +5811,11 @@ static void run_frame(Avm1 *vm, Any clip, Avm1Timeline *t)
 					if (t->voices[j].soundId == ev->id) {
 						if (vm->sound->stop != NULL && t->voices[j].voice >= 0) {
 							vm->sound->stop(t->voices[j].voice);
+						}
+						for (int k = 0; k < (int)(sizeof vm->fading / sizeof *vm->fading); k++) {
+							if (vm->fading[k].voice == t->voices[j].voice) { /* (its number can be another sound's next) */
+								vm->fading[k].event = NULL;
+							}
 						}
 						t->voices[j] = t->voices[--t->voiceCount];
 					}
@@ -4727,9 +5836,7 @@ static void run_frame(Avm1 *vm, Any clip, Avm1Timeline *t)
 				}
 			}
 			if (vm->sound->load != NULL && vm->sound->play != NULL) {
-				char sname[32];
-				fmt_prefix_int(sname, sizeof sname, "sound", ev->id);
-				int sid = vm->sound->load(sname);
+				int sid = sound_of(vm, NULL, ev->id);
 				if (sid >= 0) {
 					int voice = vm->sound->play(sid, 0, ev->loops > 0 ? ev->loops : 1, 100, 0);
 					if (voice >= 0) {
@@ -4747,28 +5854,40 @@ static void run_frame(Avm1 *vm, Any clip, Avm1Timeline *t)
 						t->voices[t->voiceCount].soundId = ev->id;
 						t->voices[t->voiceCount].voice = voice;
 						t->voiceCount++;
+						if (ev->levelCount > 0) {
+							fade_start(vm, ev, voice);
+						}
 					}
 				}
 			}
 		}
 	}
+	if (t->construct) {
+		t->construct = false;
+		Any made;
+		call_value(vm, class_of_symbol(vm, t->clipId), clip, 0, NULL, &made);
+	}
 	if (t->blockInit != NULL) {
 		/* the DoInitAction blocks of the frames a goto went past (start .. frame - 1): Flash runs them, not
-		   those frames' DoAction blocks */
+		   those frames' DoAction blocks (a running script's goto: once a function returns or the script ends) */
 		for (int f = start; f < frame && f <= t->count && frame == t->current; f++) {
 			for (int32_t b = t->first[f - 1]; b < t->first[f] && frame == t->current; b++) {
 				if (t->blockInit[b] >= 0) {
-					run_init_block(vm, clip, t, b);
+					if (queue) {
+						queue_init_block(vm, clip, t, b);
+					} else {
+						run_init_block(vm, clip, t, b);
+					}
 				}
 			}
 		}
 	}
 	if (queue) {
-		/* the frame's DoInitAction blocks run now (they define classes the rest of the calling script may use);
-		   its DoActions wait for the outermost script */
+		/* the frame's DoInitAction blocks wait for the next function return or the script's end (Flash 32:
+		   the calling script's next lines run first); its DoActions wait for the outermost script */
 		for (int32_t b = t->first[frame - 1]; b < t->first[frame]; b++) {
 			if (t->blockInit != NULL && t->blockInit[b] >= 0) {
-				run_init_block(vm, clip, t, b);
+				queue_init_block(vm, clip, t, b);
 				continue;
 			}
 			List_push(vm->actionQueue, clip);
@@ -4787,15 +5906,58 @@ static void run_frame(Avm1 *vm, Any clip, Avm1Timeline *t)
 	}
 }
 
+/* a DoInitAction block that a running script's goto reached: it waits in vm->initQueue */
+static void queue_init_block(Avm1 *vm, Any clip, Avm1Timeline *t, int32_t b)
+{
+	List_push(vm->initQueue, clip);
+	List_push(vm->initQueue, any_raw(t));
+	List_push(vm->initQueue, any_num(b));
+}
+
+/* the DoInitAction blocks that gotos queued, in order: after a function call returns and before the
+   outermost script's queued DoActions (Flash 32) */
+static void drain_inits(Avm1 *vm)
+{
+	if (vm->drainingInits || vm->initQueue == NULL || vm->initQueue->length == 0) {
+		return;
+	}
+	vm->drainingInits = true;
+	for (uint32_t i = 0; i + 2 < vm->initQueue->length; i += 3) {
+		Any clip = LIST_AT(vm->initQueue, i);
+		Any t = LIST_AT(vm->initQueue, i + 1);
+		Any b = LIST_AT(vm->initQueue, i + 2);
+		if (!is_dict(clip) || Dict_gets(clip.u.p, "@alive").tag == ANY_T_UNDEF || timeline_of(clip) != t.u.p) {
+			continue; /* a clip removed in the meantime runs nothing */
+		}
+		run_init_block(vm, clip, t.u.p, (int32_t)b.u.n);
+	}
+	List_setLength(vm->initQueue, 0, ANY_UNDEF);
+	vm->drainingInits = false;
+}
+
+/* a frame of a clip, with the library of the SWF it is of */
+static void run_frame(Avm1 *vm, Any clip, Avm1Timeline *t)
+{
+	Avm1Loaded *saved = movie_enter(vm, t->from);
+	run_frame_in(vm, clip, t);
+	movie_enter(vm, saved);
+}
+
 /* a DoInitAction block of a frame (Avm1ClipData.blockInit): once a movie for its sprite */
 static void run_init_block(Avm1 *vm, Any clip, Avm1Timeline *t, int32_t b)
 {
 	int id = t->blockInit[b];
+	Avm1Loaded *saved = movie_enter(vm, t->from);
 	if (id < 0 || id > 65535 || (vm->initDone[id >> 3] & (1u << (id & 7))) != 0) {
+		movie_enter(vm, saved);
 		return;
 	}
 	vm->initDone[id >> 3] |= (uint8_t)(1u << (id & 7));
+	bool placing = placingFirst;
+	placingFirst = false;
 	run_block(vm, clip, t->code[b], t->length[b]);
+	placingFirst = placing;
+	movie_enter(vm, saved);
 }
 
 /* a goto's frame: when running code asked for it, the frame's display changes are made now and
@@ -4811,6 +5973,12 @@ static void goto_run_frame(Avm1 *vm, Any clip, Avm1Timeline *t)
 /* the DoActions that gotos queued, in the order they were asked for (one queued now runs too) */
 static void drain_actions(Avm1 *vm)
 {
+	if (vm->drainingInits) {
+		return; /* an init block ending: the DoActions wait until every queued init has run */
+	}
+	if (vm->depth == 0) {
+		drain_inits(vm);
+	}
 	if (vm->drainingQueue || vm->depth != 0 || vm->actionQueue == NULL || vm->actionQueue->length == 0) {
 		return;
 	}
@@ -4839,7 +6007,7 @@ static void run_block(Avm1 *vm, Any clip, const unsigned char *code, uint32_t le
 	uint32_t savedBase = vm->stackBase;
 	uint32_t savedLen = vm->stack->length;
 	As3Dict *savedScope = vm->scope;
-	Any savedThis = vm->thisArg;
+	Any savedThis = vm->thisArg, savedClip = vm->baseClip;
 	const unsigned char *savedCode = vm->code;
 	uint32_t savedAt = vm->at, savedLength = vm->length;
 	Any savedReturn = vm->returnValue;
@@ -4849,6 +6017,7 @@ static void run_block(Avm1 *vm, Any clip, const unsigned char *code, uint32_t le
 	vm->stackBase = savedLen;
 	AS3_STORE_WB(As3Dict *, vm->scope, clip.u.p);
 	AS3_STORE_WB_ANY(vm->thisArg, clip); /* a frame script's this is the clip */
+	AS3_STORE_WB_ANY(vm->baseClip, clip);
 	vm->code = code;
 	vm->length = length;
 	vm->at = 0;
@@ -4858,7 +6027,13 @@ static void run_block(Avm1 *vm, Any clip, const unsigned char *code, uint32_t le
 	bool returned = false;
 	Avm1 *savedVm = activeVm;
 	activeVm = vm;
+	Avm1Timeline *own = timeline_of(clip);
+	Avm1Loaded *savedFrom = movie_enter(vm, own != NULL ? own->from : vm->from);
 	vm->depth++;
+	As3Dict *savedBlockClip = vm->blockClip;
+	int savedBlockDepth = vm->blockDepth;
+	AS3_STORE_WB(As3Dict *, vm->blockClip, is_dict(clip) ? clip.u.p : NULL);
+	vm->blockDepth = vm->depth;
 	if (vm->prof != NULL) {
 		Avm1Prof *prof = vm->prof;
 		uint32_t prevIdx = prof->currentIdx;
@@ -4887,7 +6062,10 @@ static void run_block(Avm1 *vm, Any clip, const unsigned char *code, uint32_t le
 	} else {
 		run_to(vm, vm->length, &returned);
 	}
+	AS3_STORE_WB(As3Dict *, vm->blockClip, savedBlockClip);
+	vm->blockDepth = savedBlockDepth;
 	vm->depth--;
+	movie_enter(vm, savedFrom);
 	activeVm = savedVm;
 	AS3_STORE_WB(As3List *, vm->constantPool, savedPool);
 	if (vm->stack->length > savedLen) {
@@ -4896,6 +6074,7 @@ static void run_block(Avm1 *vm, Any clip, const unsigned char *code, uint32_t le
 	vm->stackBase = savedBase;
 	AS3_STORE_WB(As3Dict *, vm->scope, savedScope);
 	AS3_STORE_WB_ANY(vm->thisArg, savedThis);
+	AS3_STORE_WB_ANY(vm->baseClip, savedClip);
 	AS3_STORE_WB(Any *, vm->registers, savedRegs);
 	vm->registerCount = savedRegCount;
 	vm->code = savedCode;
@@ -4917,6 +6096,15 @@ static int frame_of(Avm1Timeline *t, Any v)
 				return i + 1;
 			}
 		}
+		for (int i = 0; i < t->count; i++) { /* AVM1's labels are the same in capitals and small letters */
+			const char *x = t->labels[i], *y = v.u.s;
+			while (x != NULL && *x != 0 && tolower((unsigned char)*x) == tolower((unsigned char)*y)) {
+				x++, y++;
+			}
+			if (x != NULL && *x == 0 && *y == 0) {
+				return i + 1;
+			}
+		}
 	}
 	/* Concatenating a prefix and an animation index can leave a decimal
 	   string. Preserve explicit labels and reject partially numeric names. */
@@ -4935,11 +6123,52 @@ static int frame_of(Avm1Timeline *t, Any v)
 	return 0;
 }
 
+/* the frame a goto's argument names, and whose: *clip becomes the clip a path leads to. A whole number is a frame. Any other value
+   is text: a label or a frame number, after "path:" or "path." when it has one ("/menu:2", "_parent.door.open"). So
+   gotoAndStop(2.5) asks for frame 5 of a clip named "2" and does nothing (Ruffle: movie_clip.rs goto_frame; the order of the
+   steps is IsaacRecomp's frameFromValue). 0: no such frame */
+static int goto_frame(Avm1 *vm, Any *clip, Any v)
+{
+	Avm1Timeline *t = timeline_of(*clip);
+	bool whole = v.tag == ANY_T_NUM && v.u.n == as3_floor(v.u.n);
+	if (t == NULL || whole || (v.tag != ANY_T_NUM && v.tag != ANY_T_STR)) {
+		return t == NULL ? 0 : frame_of(t, v);
+	}
+	const char *text = any_String(v);
+	int frame = frame_of(t, any_str(text)); /* (a label may have a dot in it) */
+	const char *dot = strrchr(text, '.'), *colon = strrchr(text, ':');
+	const char *cut = colon != NULL && (dot == NULL || colon > dot) ? colon : dot;
+	if (frame > 0 || cut == NULL || cut == text) {
+		return frame;
+	}
+	char path[256];
+	size_t n = (size_t)(cut - text);
+	if (n >= sizeof path) {
+		return 0;
+	}
+	memcpy(path, text, n);
+	path[n] = 0;
+	As3Dict *scope = vm->scope;
+	AS3_STORE_WB(As3Dict *, vm->scope, clip->u.p); /* the path starts at the clip that is told to go */
+	Any target = var_get(vm, path);
+	AS3_STORE_WB(As3Dict *, vm->scope, scope);
+	t = timeline_of(target);
+	if (t == NULL) {
+		return 0;
+	}
+	*clip = target;
+	return frame_of(t, any_str(as3_strdup(cut + 1)));
+}
+
 /* A packaged movie has finished loading before its first frame. */
 static Any clip_bytes(Avm1 *vm, Any thisArg, int argc, const Any *args)
 {
-	(void)thisArg, (void)argc, (void)args;
-	return any_num(vm->movieBytes);
+	(void)argc, (void)args;
+	Avm1Timeline *t = timeline_of(thisArg);
+	Avm1Loaded *saved = movie_enter(vm, t != NULL ? t->from : NULL);
+	uint32_t bytes = vm->movieBytes;
+	movie_enter(vm, saved);
+	return any_num(bytes);
 }
 
 static Any step_clip(Avm1 *vm, Any clip, int delta)
@@ -5068,8 +6297,22 @@ static Any clip_hit(Avm1 *vm, Any clip, int argc, const Any *args)
 		static As3DynSite objTest;
 		return other.tag == ANY_T_OBJ ? dyn_callv_site(&objTest, AS3_SCOPE_ALL, d, "hitTestObject", 1, &other) : any_bool(false);
 	}
-	static As3DynSite pointTest;
-	return dyn_callv_site(&pointTest, AS3_SCOPE_ALL, d, "hitTestPoint", argc > 3 ? 3 : argc, args);
+	/* the point is in _root's space, not the Stage's as the documentation says (Flash 32: avm1_hittest_shape_stale_matrix of
+	   SWFRecomp-CC; IsaacRecomp met it as blood that hurt far from where it lay): _root moved or scaled moves it too */
+	Any top = clip;
+	int guard = 0;
+	for (Any up = Dict_gets(clip.u.p, "_parent"); is_dict(up) && guard++ < 1000; up = Dict_gets(up.u.p, "_parent")) {
+		top = up;
+	}
+	Number x = any_to_num(args[0]), y = any_to_num(args[1]);
+	Any root = display_of(top);
+	if (!isfinite(x) || !isfinite(y) || (root.tag == ANY_T_OBJ && !display_point(root, "localToGlobal", &x, &y))) {
+		return any_bool(false);
+	}
+	bool shapes = argc > 2 && any_to_bool(args[2]);
+	Any at[] = {any_num(x), any_num(y), any_bool(shapes)};
+	static As3DynSite pointTest, shapeTest;
+	return shapes ? dyn_callv_site(&shapeTest, AS3_SCOPE_ALL, d, "hitShapeAt", 2, at) : dyn_callv_site(&pointTest, AS3_SCOPE_ALL, d, "hitTestPoint", 3, at);
 }
 
 static Any clip_next_depth(Avm1 *vm, Any clip, int argc, const Any *args)
@@ -5111,9 +6354,9 @@ static Any clip_stop(Avm1 *vm, Any thisArg, int argc, const Any *args)
 
 static Any clip_gotoAndStop(Avm1 *vm, Any thisArg, int argc, const Any *args)
 {
+	int frame = argc > 0 ? goto_frame(vm, &thisArg, args[0]) : 1;
 	Avm1Timeline *t = timeline_of(thisArg);
 	if (t != NULL) {
-		int frame = argc > 0 ? frame_of(t, args[0]) : 1;
 		if (frame == 0) {
 			return ANY_UNDEF;
 		}
@@ -5129,9 +6372,9 @@ static Any clip_gotoAndStop(Avm1 *vm, Any thisArg, int argc, const Any *args)
 
 static Any clip_gotoAndPlay(Avm1 *vm, Any thisArg, int argc, const Any *args)
 {
+	int frame = argc > 0 ? goto_frame(vm, &thisArg, args[0]) : 1;
 	Avm1Timeline *t = timeline_of(thisArg);
 	if (t != NULL) {
-		int frame = argc > 0 ? frame_of(t, args[0]) : 1;
 		if (frame == 0) {
 			return ANY_UNDEF;
 		}
@@ -5215,10 +6458,54 @@ static Any clip_construct(Avm1 *vm, Any receiver, int argc, const Any *args)
 {
 	(void)argc, (void)args;
 	if (is_dict(receiver)) {
+		if (timeline_of(receiver) != NULL) { /* super() of a registerClass class: the clip is there, with its place and pictures */
+			return receiver;
+		}
 		return clip_setup(vm, receiver.u.p, ANY_UNDEF, "", ANY_UNDEF);
 	}
 	return Avm1Clip_new(vm, ANY_UNDEF, "");
 }
+
+/* a SWF's timelines by character id */
+static const Avm1ClipData **library_of(const Avm1ClipData *clips, int count, int *size)
+{
+	*size = 0;
+	for (int i = 0; i < count; i++) {
+		if (clips[i].id >= *size && clips[i].id <= 65535) {
+			*size = clips[i].id + 1;
+		}
+	}
+	if (*size == 0) {
+		return NULL;
+	}
+	size_t bytes = (size_t)*size * sizeof(const Avm1ClipData *);
+	const Avm1ClipData **library = as3_alloc(bytes);
+	memset(library, 0, bytes);
+	for (int i = 0; i < count; i++) {
+		if (clips[i].id >= 0 && clips[i].id < *size) {
+			library[clips[i].id] = &clips[i];
+		}
+	}
+	return library;
+}
+
+/* a clip plays this timeline from now on */
+static void clip_timeline_of(Any clip, const Avm1ClipData *data)
+{
+	Avm1Clip_setTimeline(clip, data->frameCount, data->frameFirst, data->code, data->length, data->labels, data->places, data->placeCount);
+	Avm1Timeline *t = timeline_of(clip);
+	if (t != NULL) {
+		t->clipId = data->id;
+		t->blockInit = data->blockInit;
+		t->sounds = data->sounds;
+		t->soundCount = data->soundCount;
+		t->streamStartFrame = data->streamStartFrame;
+		t->streamVoice = -1;
+	}
+}
+
+#include "avm1_load.inc"
+#include "avm1_flash.inc"
 
 Any Avm1Clip_new(Avm1 *vm, Any parent, const char *name)
 {
@@ -5257,6 +6544,7 @@ static Any clip_setup(Avm1 *vm, As3Dict *clip, Any parent, const char *name, Any
 		Dict_set(proto, any_str("duplicateMovieClip"), make_native("duplicateMovieClip", clip_duplicate));
 		Dict_set(proto, any_str("swapDepths"), make_native("swapDepths", clip_swapDepths));
 		Dict_set(proto, any_str(PROTO), any_obj(vm->objectProto)); /* Object.prototype at the root */
+		flash_clip_methods(proto);
 		Dict_set(proto, any_str("clear"), make_native("clear", clip_clear));
 		Dict_set(proto, any_str("beginFill"), make_native("beginFill", clip_beginFill));
 		Dict_set(proto, any_str("endFill"), make_native("endFill", clip_endFill));
@@ -5269,6 +6557,9 @@ static Any clip_setup(Avm1 *vm, As3Dict *clip, Any parent, const char *name, Any
 		Dict_set(proto, any_str("constructor"), ctor);
 		dyn_set(ctor, "prototype", any_obj(proto));
 		Dict_set(vm->global, any_str("MovieClip"), ctor);
+		if (vm->url != NULL) {
+			Dict_set(proto, any_str("_url"), any_str(vm->url)); /* the same for every clip: all of them came from this SWF */
+		}
 	}
 	Dict_set(clip, any_str(PROTO), any_obj(proto));
 	Dict_set(clip, any_str("_name"), any_str(as3_strdup(name))); /* a caller's buffer is not a GC string */
@@ -5300,17 +6591,11 @@ static Any clip_setup(Avm1 *vm, As3Dict *clip, Any parent, const char *name, Any
 			Dict_set(clip, any_str(DISPLAY), d);
 			Dict_set(clip, any_str("@vm"), any_raw(vm));
 			dyn_set(d, "@avm1clip", any_obj(clip));
-			Any args[2] = { any_str("mouseDown"), any_fn3(d.u.p, (void *)avm1_on_press, avm1_on_press) };
-			dyn_callv(d, "addEventListener", 2, args);
-			args[0] = any_str("mouseUp");
-			args[1] = any_fn3(d.u.p, (void *)avm1_on_release, avm1_on_release);
-			dyn_callv(d, "addEventListener", 2, args);
-			args[0] = any_str("mouseOver");
-			args[1] = any_fn3(d.u.p, (void *)avm1_on_roll_over, avm1_on_roll_over);
-			dyn_callv(d, "addEventListener", 2, args);
-			args[0] = any_str("mouseOut");
-			args[1] = any_fn3(d.u.p, (void *)avm1_on_roll_out, avm1_on_roll_out);
-			dyn_callv(d, "addEventListener", 2, args);
+			static const char *const HEARD[] = {"mouseDown", "mouseUp", "mouseOver", "mouseOut"};
+			for (int i = 0; i < 4 && parent.tag != ANY_T_OBJ; i++) {
+				Any args[2] = { any_str(HEARD[i]), any_fn3(d.u.p, (void *)avm1_on_mouse, avm1_on_mouse) };
+				dyn_callv(d, "addEventListener", 2, args);
+			}
 		}
 	}
 	return any_obj(clip);
@@ -5334,6 +6619,7 @@ void Avm1Clip_setTimeline(Any clip, int frameCount, const int32_t *frameFirst,
 	AS3_STORE_WB(As3List *, t->kidList, kl.tag == ANY_T_OBJ ? (As3List *)kl.u.p : NULL);
 	Any par = Dict_gets(clip.u.p, "_parent");
 	AS3_STORE_WB(Avm1Timeline *, t->parent, timeline_of(par));
+	AS3_STORE_WB(Avm1Loaded *, t->from, t->parent != NULL ? t->parent->from : NULL);
 	Any ev = Dict_gets(clip.u.p, "@events");
 	t->place = ev.tag == ANY_T_RAW ? (const Avm1Place *)ev.u.p : NULL;
 	t->hasEnterEvent = place_has_enter_frame(t->place);
@@ -5494,22 +6780,7 @@ Any Avm1Movie_new(Avm1 *vm, const Avm1ClipData *clips, int count)
 	}
 	vm->movie = clips;
 	vm->movieCount = count;
-	vm->librarySize = 0;
-	for (int i = 0; i < count; i++) {
-		if (clips[i].id >= vm->librarySize && clips[i].id <= 65535) {
-			vm->librarySize = clips[i].id + 1;
-		}
-	}
-	if (vm->librarySize > 0) {
-		size_t bytes = (size_t)vm->librarySize * sizeof *vm->library;
-		AS3_STORE_WB(const Avm1ClipData **, vm->library, as3_alloc(bytes));
-		memset(vm->library, 0, bytes);
-		for (int i = 0; i < count; i++) {
-			if (clips[i].id >= 0 && clips[i].id < vm->librarySize) {
-				vm->library[clips[i].id] = &clips[i];
-			}
-		}
-	}
+	AS3_STORE_WB(const Avm1ClipData **, vm->library, library_of(clips, count, &vm->librarySize));
 	const Avm1ClipData *rootData = NULL;
 	for (int i = 0; i < count; i++) {
 		if (clips[i].id == 0) {
@@ -5521,19 +6792,7 @@ Any Avm1Movie_new(Avm1 *vm, const Avm1ClipData *clips, int count)
 		return ANY_UNDEF;
 	}
 	Any root = Avm1Clip_new(vm, ANY_UNDEF, "_root");
-	Avm1Clip_setTimeline(root, rootData->frameCount, rootData->frameFirst, rootData->code,
-		rootData->length, rootData->labels, rootData->places, rootData->placeCount);
-	{
-		Avm1Timeline *rt = timeline_of(root);
-		if (rt != NULL) {
-			rt->clipId = rootData->id;
-			rt->blockInit = rootData->blockInit;
-			rt->sounds = rootData->sounds;
-			rt->soundCount = rootData->soundCount;
-			rt->streamStartFrame = rootData->streamStartFrame;
-			rt->streamVoice = -1;
-		}
-	}
+	clip_timeline_of(root, rootData);
 	Avm1Clip_gotoAndPlay(vm, root, 1); /* a movie starts playing its frame 1 */
 	return root;
 }
@@ -5549,6 +6808,110 @@ void Avm1Movie_mouse(Avm1 *vm, Any clip, bool down)
 	call_handler(vm, clip, down ? "onMouseDown" : "onMouseUp");
 	for (uint32_t i = 0; i < count; i++) {
 		Avm1Movie_mouse(vm, List_get(kids, (int32_t)i), down);
+	}
+	if (Dict_gets(clip.u.p, "_parent").tag != ANY_T_OBJ) { /* the root, after all of its clips */
+		host_tell(vm, "Mouse", down ? "onMouseDown" : "onMouseUp");
+	}
+}
+
+/* the number of a key in a button's on(keyPress): its character, or one of the keys that write none */
+static uint32_t button_key(uint32_t keyCode, uint32_t charCode)
+{
+	static const uint8_t keys[][2] = {{37, 1}, {39, 2}, {36, 3}, {35, 4}, {45, 5}, {46, 6}, {8, 8}, {13, 13}, {38, 14}, {40, 15}, {33, 16},
+		{34, 17}, {9, 18}, {27, 19}};
+	for (unsigned i = 0; i < sizeof keys / sizeof *keys; i++) {
+		if (keys[i][0] == keyCode) {
+			return keys[i][1];
+		}
+	}
+	return charCode >= 32 && charCode < 127 ? charCode : 0;
+}
+
+/* one clip and what is in it. press: the button_key of a key that went down, taken (0) by the first button that wants it */
+static void movie_key(Avm1 *vm, Any clip, uint32_t flags, uint32_t *press)
+{
+	if (!alive(clip)) {
+		return;
+	}
+	Any list = Dict_gets(clip.u.p, "@childlist"), btn = Dict_gets(clip.u.p, "@button");
+	const Avm1ButtonData *bd = btn.tag == ANY_T_RAW && *press != 0 ? btn.u.p : NULL;
+	for (int i = 0; bd != NULL && i < bd->recordCount; i++) {
+		if ((uint32_t)(bd->conditions[i] >> 9) == *press) {
+			*press = 0;
+			run_block(vm, Dict_gets(clip.u.p, "_parent"), bd->code[i], bd->length[i]);
+			break;
+		}
+	}
+	clip_event(vm, clip, flags);
+	As3List *kids = list.tag == ANY_T_OBJ ? list.u.p : NULL;
+	uint32_t count = kids != NULL ? kids->length : 0;
+	for (uint32_t i = 0; i < count; i++) {
+		movie_key(vm, List_get(kids, (int32_t)i), flags, press);
+	}
+}
+
+void Avm1Movie_key(Avm1 *vm, Any root, uint32_t keyCode, uint32_t charCode, bool down)
+{
+	Avm1 *savedVm = activeVm;
+	activeVm = vm;
+	vm->lastKey = keyCode;
+	vm->lastChar = charCode;
+	uint32_t press = down ? button_key(keyCode, charCode) : 0;
+	movie_key(vm, root, down ? 0x40 : 0x80, &press);
+	host_tell(vm, "Key", down ? "onKeyDown" : "onKeyUp");
+	activeVm = savedVm;
+}
+
+/* the volume and pan that a timeline sound's envelope has now: straight lines between its points, as Flash mixes them (Ruffle's
+   EnvelopeSignal; IsaacRecomp, audio.cpp envStep). ADAPTATION: once a frame, not at every sample */
+static void fade_voice(Avm1 *vm, const Avm1SoundEvent *ev, int voice, Number ms)
+{
+	Number at = ms * 44.1, side[2];
+	int next = 0;
+	while (next < ev->levelCount && ev->levels[next][0] <= at) {
+		next++;
+	}
+	const uint32_t *b = ev->levels[next < ev->levelCount ? next : ev->levelCount - 1], *a = next > 0 ? ev->levels[next - 1] : b;
+	for (int i = 0; i < 2; i++) {
+		Number from = a[i + 1], to = b[i + 1];
+		side[i] = (b[0] > a[0] ? from + (to - from) * (at - a[0]) / (b[0] - a[0]) : to) / 32768;
+	}
+	Number most = side[0] > side[1] ? side[0] : side[1];
+	if (vm->sound->setVolume != NULL) {
+		vm->sound->setVolume(voice, most * 100);
+	}
+	if (vm->sound->setPan != NULL) {
+		vm->sound->setPan(voice, most > 0 ? (side[1] - side[0]) / most * 100 : 0);
+	}
+}
+
+static void fade_start(Avm1 *vm, const Avm1SoundEvent *ev, int voice)
+{
+	int free = 0;
+	fade_voice(vm, ev, voice, 0);
+	for (int i = 0; i < (int)(sizeof vm->fading / sizeof *vm->fading); i++) {
+		free = vm->fading[i].event == NULL ? i : free;
+	}
+	vm->fading[free].event = ev;
+	vm->fading[free].voice = voice;
+	vm->fading[free].start = as3_getTimer();
+}
+
+static void fade_sounds(Avm1 *vm)
+{
+	for (int i = 0; vm->sound != NULL && i < (int)(sizeof vm->fading / sizeof *vm->fading); i++) {
+		const Avm1SoundEvent *ev = vm->fading[i].event;
+		if (ev == NULL) {
+			continue;
+		}
+		Number ms = as3_getTimer() - vm->fading[i].start;
+		bool over = vm->sound->finished != NULL && vm->sound->finished(vm->fading[i].voice);
+		if (!over) {
+			fade_voice(vm, ev, vm->fading[i].voice, ms);
+		}
+		if (over || ms * 44.1 >= ev->levels[ev->levelCount - 1][0]) {
+			vm->fading[i].event = NULL;
+		}
 	}
 }
 
@@ -5578,6 +6941,7 @@ static void poll_sounds(Avm1 *vm)
 				vm->sound->stop(voice);
 			}
 			Dict_set(snd.u.p, any_str("@voice"), any_num(-1));
+			Dict_set(snd.u.p, any_str("@ended"), any_bool(true));
 			remove_active_sound(vm, snd);
 			if (doneCount == doneCap) {
 				int newCap = doneCap * 2;
@@ -5604,8 +6968,19 @@ static void poll_sounds(Avm1 *vm)
 
 bool Avm1Movie_advance(Avm1 *vm, Any movie)
 {
+	if (++vm->soonAge >= AVM1_TOLD && vm->soonTold != NULL) { /* (what was told may have been let go since) */
+		vm->soonAge = 0;
+		memset(vm->soonTold, 0, AVM1_IDS / 4);
+	}
+	Avm1Timeline *root = vm->soon != NULL && vm->soonAge % 16 == 0 ? timeline_of(movie) : NULL;
+	if (root != NULL) {
+		tell_likely(vm, root, 2);
+	}
 	bool ok = Avm1Clip_advance(vm, movie);
+	run_timers(vm);
+	drain_actions(vm);
 	sync_bound_texts(vm);
+	fade_sounds(vm);
 	poll_sounds(vm);
 	return ok;
 }
@@ -5627,3 +7002,4 @@ void Avm1Movie_setTextVars(Avm1 *vm, const Avm1TextVar *vars, int count)
 	vm->textVars = vars;
 	vm->textVarCount = count;
 }
+

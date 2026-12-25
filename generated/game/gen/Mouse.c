@@ -12,6 +12,7 @@ const As3Class Mouse_class = {
 	"Mouse", &FlxPoint_class, NULL,
 	.gcRefs = Mouse_gcRefs,
 	.gcRefCount = 4,
+	.qualified = "org.flixel.system.input::Mouse",
 };
 
 Mouse *Mouse_new(Sprite *CursorContainer)
@@ -64,7 +65,7 @@ void Mouse_destroy(Mouse *self)
 void Mouse_show(Mouse *self, const void *Graphic, Number Scale, int32_t XOffset, int32_t YOffset)
 {
 	AS3_SELF(self);
-	AS3_NN(Sprite *, self->_cursorContainer)->visible = true;
+	as3_shown_bool(&AS3_NN(Sprite *, self->_cursorContainer)->visible, offsetof(Sprite, visible), true);
 	if (Graphic != NULL) {
 		Mouse_load((Mouse *)self, Graphic, Scale, XOffset, YOffset);
 	} else if (self->_cursor == NULL) {
@@ -78,7 +79,7 @@ void Mouse_show(Mouse *self, const void *Graphic, Number Scale, int32_t XOffset,
 void Mouse_hide(Mouse *self)
 {
 	AS3_SELF(self);
-	AS3_NN(Sprite *, self->_cursorContainer)->visible = false;
+	as3_shown_bool(&AS3_NN(Sprite *, self->_cursorContainer)->visible, offsetof(Sprite, visible), false);
 }
 
 /**
@@ -109,10 +110,10 @@ void Mouse_load(Mouse *self, const void *Graphic, Number Scale, int32_t XOffset,
 		Graphic = Mouse_ImgDefaultCursor;
 	}
 	AS3_STORE_FIELD(Bitmap *, self, self->_cursor, AS3_ANY_TO(Bitmap *, as3_newv(Graphic, 0, NULL), &Bitmap_class));
-	AS3_NN(Bitmap *, self->_cursor)->x = XOffset;
-	AS3_NN(Bitmap *, self->_cursor)->y = YOffset;
-	AS3_NN(Bitmap *, self->_cursor)->scaleX = Scale;
-	AS3_NN(Bitmap *, self->_cursor)->scaleY = Scale;
+	as3_shown_num(&AS3_NN(Bitmap *, self->_cursor)->x, offsetof(Bitmap, x), XOffset);
+	as3_shown_num(&AS3_NN(Bitmap *, self->_cursor)->y, offsetof(Bitmap, y), YOffset);
+	as3_shown_num(&AS3_NN(Bitmap *, self->_cursor)->scaleX, offsetof(Bitmap, scaleX), Scale);
+	as3_shown_num(&AS3_NN(Bitmap *, self->_cursor)->scaleY, offsetof(Bitmap, scaleY), Scale);
 	DisplayObjectContainer_addChild((DisplayObjectContainer *)self->_cursorContainer, (DisplayObject *)self->_cursor);
 }
 
@@ -164,8 +165,8 @@ void Mouse_updateCursor(Mouse *self)
 	FlxCamera *camera = NULL;
 	AS3_SELF(self);
 	/* actually position the flixel mouse cursor graphic */
-	AS3_NN(Sprite *, self->_cursorContainer)->x = AS3_NN(FlxPoint *, self->_globalScreenPosition)->x;
-	AS3_NN(Sprite *, self->_cursorContainer)->y = AS3_NN(FlxPoint *, self->_globalScreenPosition)->y;
+	as3_shown_num(&AS3_NN(Sprite *, self->_cursorContainer)->x, offsetof(Sprite, x), AS3_NN(FlxPoint *, self->_globalScreenPosition)->x);
+	as3_shown_num(&AS3_NN(Sprite *, self->_cursorContainer)->y, offsetof(Sprite, y), AS3_NN(FlxPoint *, self->_globalScreenPosition)->y);
 	/* update the x, y, screenX, and screenY variables based on the default camera. */
 	/* This is basically a combination of getWorldPosition() and getScreenPosition() */
 	camera = FlxG_camera;
@@ -184,19 +185,19 @@ void Mouse_updateCursor(Mouse *self)
  *
  * @return The mouse's location in world space.
  */
-FlxPoint *Mouse_getWorldPosition(Mouse *self, FlxCamera *Camera, FlxPoint *Point)
+FlxPoint *Mouse_getWorldPosition(Mouse *self, FlxCamera *Camera_, FlxPoint *Point_)
 {
 	AS3_SELF(self);
-	if (Camera == NULL) {
-		Camera = FlxG_camera;
+	if (Camera_ == NULL) {
+		Camera_ = FlxG_camera;
 	}
-	if (Point == NULL) {
-		Point = FlxPoint_new(0, 0);
+	if (Point_ == NULL) {
+		Point_ = FlxPoint_new(0, 0);
 	}
-	Mouse_getScreenPosition((Mouse *)self, Camera, self->_point);
-	AS3_NN(FlxPoint *, Point)->x = (AS3_NN(FlxPoint *, self->_point)->x + AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera)->scroll)->x);
-	AS3_NN(FlxPoint *, Point)->y = (AS3_NN(FlxPoint *, self->_point)->y + AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera)->scroll)->y);
-	return Point;
+	Mouse_getScreenPosition((Mouse *)self, Camera_, self->_point);
+	AS3_NN(FlxPoint *, Point_)->x = (AS3_NN(FlxPoint *, self->_point)->x + AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera_)->scroll)->x);
+	AS3_NN(FlxPoint *, Point_)->y = (AS3_NN(FlxPoint *, self->_point)->y + AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera_)->scroll)->y);
+	return Point_;
 	return NULL;
 }
 
@@ -209,18 +210,18 @@ FlxPoint *Mouse_getWorldPosition(Mouse *self, FlxCamera *Camera, FlxPoint *Point
  *
  * @return The mouse's location in screen space.
  */
-FlxPoint *Mouse_getScreenPosition(Mouse *self, FlxCamera *Camera, FlxPoint *Point)
+FlxPoint *Mouse_getScreenPosition(Mouse *self, FlxCamera *Camera_, FlxPoint *Point_)
 {
 	AS3_SELF(self);
-	if (Camera == NULL) {
-		Camera = FlxG_camera;
+	if (Camera_ == NULL) {
+		Camera_ = FlxG_camera;
 	}
-	if (Point == NULL) {
-		Point = FlxPoint_new(0, 0);
+	if (Point_ == NULL) {
+		Point_ = FlxPoint_new(0, 0);
 	}
-	AS3_NN(FlxPoint *, Point)->x = ((Number)((AS3_NN(FlxPoint *, self->_globalScreenPosition)->x - AS3_NN(FlxCamera *, Camera)->x)) / (FlxCamera_get_zoom(Camera)));
-	AS3_NN(FlxPoint *, Point)->y = ((Number)((AS3_NN(FlxPoint *, self->_globalScreenPosition)->y - AS3_NN(FlxCamera *, Camera)->y)) / (FlxCamera_get_zoom(Camera)));
-	return Point;
+	AS3_NN(FlxPoint *, Point_)->x = ((Number)((AS3_NN(FlxPoint *, self->_globalScreenPosition)->x - AS3_NN(FlxCamera *, Camera_)->x)) / (FlxCamera_get_zoom(Camera_)));
+	AS3_NN(FlxPoint *, Point_)->y = ((Number)((AS3_NN(FlxPoint *, self->_globalScreenPosition)->y - AS3_NN(FlxCamera *, Camera_)->y)) / (FlxCamera_get_zoom(Camera_)));
+	return Point_;
 	return NULL;
 }
 

@@ -5,6 +5,7 @@ const char *ErrorEvent_ERROR = "error";
 
 static const GameVT ErrorEvent_gvt = {
 	.Event_clone = (void *)ErrorEvent_clone,
+	.Event_toString = (void *)Event_toString,
 };
 static const As3GcRef ErrorEvent_gcRefs[] = {
 	{(uint16_t)offsetof(ErrorEvent, type), 0},
@@ -17,6 +18,7 @@ const As3Class ErrorEvent_class = {
 	.gvt = &ErrorEvent_gvt,
 	.gcRefs = ErrorEvent_gcRefs,
 	.gcRefCount = 4,
+	.qualified = "flash.events::ErrorEvent",
 };
 
 ErrorEvent *ErrorEvent_new(const char *type, bool bubbles, bool cancelable, const char *text, int32_t id)

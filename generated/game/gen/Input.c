@@ -31,6 +31,7 @@ const As3Class Input_class = {
 	"Input", NULL, (void *(*)(void))Input_new,
 	.gcRefs = Input_gcRefs,
 	.gcRefCount = 2,
+	.qualified = "org.flixel.system.input::Input",
 };
 
 Input *Input_new(void)

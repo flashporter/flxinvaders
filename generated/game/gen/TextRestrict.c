@@ -5,6 +5,7 @@ const As3Class TextRestrict_class = {
 	"TextRestrict", NULL, (void *(*)(void))TextRestrict_new,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "flash.text::TextRestrict",
 };
 
 TextRestrict *TextRestrict_new(void)

@@ -50,6 +50,7 @@ const As3Class FlxText_class = {
 	.gvt = &FlxText_gvt,
 	.gcRefs = FlxText_gcRefs,
 	.gcRefCount = 26,
+	.qualified = "org.flixel::FlxText",
 };
 
 FlxText *FlxText_new(Number X, Number Y, uint32_t Width, const char *Text, bool EmbeddedFont)
@@ -142,15 +143,15 @@ void FlxText_destroy(FlxText *self)
  *
  * @return	This FlxText instance (nice for chaining stuff together, if you're into that).
  */
-FlxText *FlxText_setFormat(FlxText *self, const char *Font, Number Size, uint32_t Color, const char *Alignment, uint32_t ShadowColor)
+FlxText *FlxText_setFormat(FlxText *self, const char *Font_, Number Size, uint32_t Color, const char *Alignment, uint32_t ShadowColor)
 {
 	TextFormat *format = NULL;
 	AS3_SELF(self);
-	if (Font == NULL) {
-		Font = "";
+	if (Font_ == NULL) {
+		Font_ = "";
 	}
 	format = FlxText_dtfCopy((FlxText *)self);
-	AS3_STORE_FIELD(const char *, AS3_NN(TextFormat *, format), AS3_NN(TextFormat *, format)->font, Font);
+	AS3_STORE_FIELD(const char *, AS3_NN(TextFormat *, format), AS3_NN(TextFormat *, format)->font, Font_);
 	AS3_STORE_WB_ANY(AS3_NN(TextFormat *, format)->size, any_num(Size));
 	AS3_STORE_WB_ANY(AS3_NN(TextFormat *, format)->color, any_num(Color));
 	AS3_STORE_FIELD(const char *, AS3_NN(TextFormat *, format), AS3_NN(TextFormat *, format)->align, Alignment);
@@ -251,12 +252,12 @@ const char *FlxText_get_font(FlxText *self)
 /**
  * @private
  */
-void FlxText_set_font(FlxText *self, const char *Font)
+void FlxText_set_font(FlxText *self, const char *Font_)
 {
 	TextFormat *format = NULL;
 	AS3_SELF(self);
 	format = FlxText_dtfCopy((FlxText *)self);
-	AS3_STORE_FIELD(const char *, AS3_NN(TextFormat *, format), AS3_NN(TextFormat *, format)->font, Font);
+	AS3_STORE_FIELD(const char *, AS3_NN(TextFormat *, format), AS3_NN(TextFormat *, format)->font, Font_);
 	TextField_set_defaultTextFormat(self->_textField, format);
 	TextField_setTextFormat((TextField *)self->_textField, format, (-1), (-1));
 	self->_regen = true;
@@ -318,6 +319,7 @@ void FlxText_calcFrame(FlxText *self)
 	TextFormat *formatAdjusted = NULL;
 	Number _t1;
 	Number _t2;
+	Number _t3;
 	AS3_SELF(self);
 	if (self->_regen) {
 		/* Need to generate a new buffer to store the text graphic */
@@ -325,7 +327,7 @@ void FlxText_calcFrame(FlxText *self)
 		nl = AS3_UINT(TextField_get_numLines(self->_textField));
 		self->height = 0;
 		while (i < nl) {
-			self->height += AS3_NN(TextLineMetrics *, TextField_getLineMetrics((TextField *)self->_textField, (int32_t)(i++)))->height;
+			self->height = (_t1 = self->height, (_t1 + AS3_NN(TextLineMetrics *, TextField_getLineMetrics((TextField *)self->_textField, (int32_t)(i++)))->height));
 		}
 		self->height += 4;
 		/* account for 2px gutter on top and bottom */
@@ -350,7 +352,7 @@ void FlxText_calcFrame(FlxText *self)
 		if ((as3_streq(AS3_NN(TextFormat *, format)->align, "center")) && ((TextField_get_numLines(self->_textField) == 1))) {
 			formatAdjusted = TextFormat_new(AS3_NN(TextFormat *, format)->font, AS3_NN(TextFormat *, format)->size, AS3_NN(TextFormat *, format)->color, any_obj(NULL), any_obj(NULL), any_obj(NULL), NULL, NULL, "left", any_obj(NULL), any_obj(NULL), any_obj(NULL), any_obj(NULL));
 			TextField_setTextFormat((TextField *)self->_textField, formatAdjusted, (-1), (-1));
-			_t2 = as3_floor(((Number)((_t1 = self->width, (_t1 - AS3_NN(TextLineMetrics *, TextField_getLineMetrics((TextField *)self->_textField, 0))->width))) / 2)), Matrix_translate((Matrix *)self->_matrix, _t2, 0);
+			_t3 = as3_floor(((Number)((_t2 = self->width, (_t2 - AS3_NN(TextLineMetrics *, TextField_getLineMetrics((TextField *)self->_textField, 0))->width))) / 2)), Matrix_translate((Matrix *)self->_matrix, _t3, 0);
 		}
 		/* Render a single pixel shadow beneath the text */
 		if ((int64_t)self->_shadow > (int64_t)0) {

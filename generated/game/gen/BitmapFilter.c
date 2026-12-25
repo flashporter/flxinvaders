@@ -1,10 +1,29 @@
 /* flash/filters/BitmapFilter.as (translated by as2c: do not edit, fix the tool) */
 #include "../game.h"
 
+int32_t BitmapFilter_REACH_MOST = 192;
+int32_t BitmapFilter_BELOW = 0;
+int32_t BitmapFilter_ABOVE = 1;
+int32_t BitmapFilter_INSTEAD = 2;
+
+static const GameVT BitmapFilter_gvt = {
+	.BitmapFilter_shadowAlone = (void *)BitmapFilter_shadowAlone,
+	.BitmapFilter_aloneAt = (void *)BitmapFilter_aloneAt,
+	.BitmapFilter_clone = (void *)BitmapFilter_clone,
+	.BitmapFilter_isNoOp = (void *)BitmapFilter_isNoOp,
+	.BitmapFilter_applyTo = (void *)BitmapFilter_applyTo,
+	.BitmapFilter_padX = (void *)BitmapFilter_padX,
+	.BitmapFilter_padY = (void *)BitmapFilter_padY,
+	.BitmapFilter_filterKey = (void *)BitmapFilter_filterKey,
+	.BitmapFilter_sigKey = (void *)BitmapFilter_sigKey,
+	.BitmapFilter_gpuScratch = (void *)BitmapFilter_gpuScratch,
+};
 const As3Class BitmapFilter_class = {
 	"BitmapFilter", NULL, (void *(*)(void))BitmapFilter_new,
+	.gvt = &BitmapFilter_gvt,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "flash.filters::BitmapFilter",
 };
 
 BitmapFilter *BitmapFilter_new(void)
@@ -20,11 +39,27 @@ void BitmapFilter_ctor(BitmapFilter *self)
 {
 }
 
+/* a value as a filter keeps it: within its range, NaN as the lowest */
+Number BitmapFilter_within(Number value, Number least, Number most)
+{
+	return ((value > least) ? (((value < most) ? value : most)) : least);
+	return NAN;
+}
+
 BitmapFilter *BitmapFilter_clone(BitmapFilter *self)
 {
 	AS3_SELF(self);
 	return BitmapFilter_new();
 	return NULL;
+}
+
+/* Flash 32: a filter that works on the alpha channel (glow, drop shadow, bevel and their gradient */
+/* forms) cannot be applied into an opaque BitmapData (Error #2077, a plain Error as in Flash) */
+void BitmapFilter_needAlpha(BitmapData *target)
+{
+	if (!target->transparent) {
+		as3_throw(any_obj(Error_new("Error #2077: This filter operation cannot be performed with the specified input parameters.", 2077)));
+	}
 }
 
 /* the filtered rectangle of source into target at destPoint (the base: a plain copy) */
@@ -34,7 +69,32 @@ void BitmapFilter_applyTo(BitmapFilter *self, BitmapData *target, BitmapData *so
 	BitmapData_copyPixels((BitmapData *)target, (const BitmapData *)source, (*sourceRect), (*destPoint), false);
 }
 
-/* margin in pixels the filter can paint outside the object's bounds */
+/* what a filter that changes nothing still does when it is given another bitmap, or another place, to write to */
+void BitmapFilter_copyUnfiltered(BitmapData *target, BitmapData *source, Rectangle *sourceRect, Point *destPoint)
+{
+	if (((target != source) || (sourceRect->x != destPoint->x)) || (sourceRect->y != destPoint->y)) {
+		BitmapData_copyPixels((BitmapData *)target, (const BitmapData *)source, (*sourceRect), (*destPoint), false);
+	}
+}
+
+/* a blur width in a filterKey, in steps of half a pixel (ADAPTATION: every width has its own picture, but a smoothly animated */
+/* blur would be made again every frame; between two steps the object keeps the picture it has) */
+Number BitmapFilter_blurKey(Number blur)
+{
+	return ((blur > 1) ? (Math_round((blur * 2)) * 0.25) : 0);
+	return NAN;
+}
+
+/* true when applyTo leaves its target as it found it: renderFiltered draws the object without a layer for it */
+bool BitmapFilter_isNoOp(BitmapFilter *self)
+{
+	AS3_SELF(self);
+	return false;
+	return false;
+}
+
+/* margin in pixels the filter can paint outside the object's bounds. (At most 64 until 2026-12-25: the glow of the Dashkin's sun, */
+/* blur 86 three times, ended in a square) */
 int32_t BitmapFilter_padX(BitmapFilter *self)
 {
 	AS3_SELF(self);
@@ -49,106 +109,97 @@ int32_t BitmapFilter_padY(BitmapFilter *self)
 	return 0;
 }
 
-/* mixes the filter's current parameters into h for DisplayObject's filter cache */
-Number BitmapFilter_filterKey(BitmapFilter *self, Number h)
+/* how far a blurred copy `distance` away can reach */
+int32_t BitmapFilter_reachOf(Number blur, Number distance, int32_t quality)
 {
-	AS3_SELF(self);
-	return ((h * 0.97) + 1.0);
-	return NAN;
-}
-
-/* ---- helpers for the filters --------------------------------------------------------------- */
-/* a box blur of the 4 channels of `px` (w x h, ARGB), radius rx / ry, `passes` times */
-void BitmapFilter_boxBlur(As3List *px, int32_t w, int32_t h, int32_t rx, int32_t ry, int32_t passes)
-{
-	As3List *tmp = NULL;
-	int32_t p = 0;
-	tmp = Vector_make(List_filled(AS3_INT(((Number)w * h)), any_num(0)), false);
-	for (p = 0; p < passes; p++) {
-		if (rx > 0) {
-			BitmapFilter_blurLine(px, tmp, w, h, rx, true);
-		}
-		if (ry > 0) {
-			BitmapFilter_blurLine(px, tmp, w, h, ry, false);
-		}
-	}
-}
-
-void BitmapFilter_blurLine(As3List *px, As3List *tmp, int32_t w, int32_t h, int32_t r, bool horizontal)
-{
-	int32_t lines = 0;
-	int32_t len = 0;
-	Number div_ = NAN;
-	int32_t l = 0;
-	Number sa = NAN;
-	Number sr = NAN;
-	Number sg = NAN;
-	Number sb = NAN;
-	int32_t k = 0;
-	uint32_t c = 0;
-	int32_t i = 0;
-	uint32_t out = 0;
-	uint32_t inn = 0;
 	Number _t1;
-	As3List *_t2;
-	int32_t _t3;
-	int32_t _t4;
-	int32_t _t5;
-	As3List *_t6;
-	int32_t _t7;
-	int32_t _t8;
-	int32_t _t9;
-	int32_t _t10;
-	int32_t _t11;
-	As3List *_t12;
-	int32_t _t13;
-	int32_t _t14;
-	int32_t _t15;
-	As3List *_t16;
-	int32_t _t17;
-	int32_t _t18;
-	int32_t _t19;
-	As3List *_t20;
-	int32_t _t21;
-	As3List *_t22;
-	int32_t _t23;
-	uint32_t _t24;
-	lines = (horizontal ? h : w);
-	len = (horizontal ? w : h);
-	div_ = (((Number)2 * r) + 1);
-	for (l = 0; l < lines; l++) {
-		sa = 0;
-		sr = 0;
-		sg = 0;
-		sb = 0;
-		for (_t1 = (-(Number)r), k = AS3_INT(_t1), _t1; k <= r; k++) {
-			c = (_t2 = px, _t5 = (_t3 = l, _t4 = AS3_INT(Math_max(0, Math_min((Number)(((int64_t)len - 1)), k))), BitmapFilter_index(_t3, _t4, w, horizontal)), AS3_UINT(any_to_num(List_get(_t2, _t5))));
-			sa += AS3_SHR((int32_t)(c), 24);
-			sr += ((AS3_SAR((int32_t)(c), 16)) & 255);
-			sg += ((AS3_SAR((int32_t)(c), 8)) & 255);
-			sb += ((int32_t)(c) & 255);
-		}
-		for (i = 0; i < len; i++) {
-			_t6 = tmp, _t7 = BitmapFilter_index(l, i, w, horizontal), _t11 = (_t10 = (_t9 = (_t8 = (((int32_t)((uint32_t)(int32_t)(AS3_UINT(((Number)sa / div_))) << (24 & 31)))), (_t8 | (((int32_t)((uint32_t)(int32_t)(AS3_UINT(((Number)sr / div_))) << (16 & 31)))))), (_t9 | (((int32_t)((uint32_t)(int32_t)(AS3_UINT(((Number)sg / div_))) << (8 & 31)))))), (_t10 | (int32_t)(AS3_UINT(((Number)sb / div_))))), List_set(_t6, _t7, any_num(AS3_UINT(_t11)));
-			out = (_t12 = px, _t15 = (_t13 = l, _t14 = AS3_INT(Math_max(0, (Number)(((int64_t)i - r)))), BitmapFilter_index(_t13, _t14, w, horizontal)), AS3_UINT(any_to_num(List_get(_t12, _t15))));
-			inn = (_t16 = px, _t19 = (_t17 = l, _t18 = AS3_INT(Math_min((Number)(((int64_t)len - 1)), (Number)(((int64_t)((int64_t)i + r) + 1)))), BitmapFilter_index(_t17, _t18, w, horizontal)), AS3_UINT(any_to_num(List_get(_t16, _t19))));
-			sa += ((int64_t)(AS3_SHR((int32_t)(inn), 24)) - (AS3_SHR((int32_t)(out), 24)));
-			sr += ((int64_t)(((AS3_SAR((int32_t)(inn), 16)) & 255)) - (((AS3_SAR((int32_t)(out), 16)) & 255)));
-			sg += ((int64_t)(((AS3_SAR((int32_t)(inn), 8)) & 255)) - (((AS3_SAR((int32_t)(out), 8)) & 255)));
-			sb += ((int64_t)(((int32_t)(inn) & 255)) - (((int32_t)(out) & 255)));
-		}
-		for (i = 0; i < len; i++) {
-			_t20 = px, _t21 = BitmapFilter_index(l, i, w, horizontal), _t24 = (_t22 = tmp, _t23 = BitmapFilter_index(l, i, w, horizontal), AS3_UINT(any_to_num(List_get(_t22, _t23)))), List_set(_t20, _t21, any_num(_t24));
-		}
-	}
-}
-
-int32_t BitmapFilter_index(int32_t line, int32_t i, int32_t w, bool horizontal)
-{
-	return AS3_INT((horizontal ? (((Number)line * w) + i) : (((Number)i * w) + line)));
+	Number _t2;
+	return AS3_INT(Math_min(BitmapFilter_REACH_MOST, ((_t2 = (_t1 = ceil((blur * 0.5)), (_t1 * Math_max(1, Math_min(3, quality)))), (_t2 + ceil(Math_abs(distance)))) + 1)));
 	return 0;
 }
 
+/* mixes the filter's current parameters into h for DisplayObject's filter cache; NaN: the filter does not say them, nothing */
+/* is kept (a constant here kept the old picture when a setting changed, T_BigShadow, 2026-12-25) */
+Number BitmapFilter_filterKey(BitmapFilter *self, Number h)
+{
+	AS3_SELF(self);
+	return NAN;
+	return NAN;
+}
+
+/* mixes everything the filter paints into h, for a cached picture that holds this filter as a child */
+/* (DisplayObject.sigBase); NaN: not one of the library's filters, or not all its parameters are in */
+/* filterKey, so the picture cannot be cached while it has one */
+Number BitmapFilter_sigKey(BitmapFilter *self, Number h)
+{
+	AS3_SELF(self);
+	return NAN;
+	return NAN;
+}
+
+/* GPU surface path of DisplayObject.renderFiltered (flash/gpu.h Gpu_filterLayer): how many scratch GPU */
+/* surfaces applyTo needs (0, 1 or 2); -1: no GPU path for this filter, the object is drawn on the CPU */
+int32_t BitmapFilter_gpuScratch(BitmapFilter *self)
+{
+	AS3_SELF(self);
+	return (-1);
+	return 0;
+}
+
+/* what this filter adds to the object, alone and for a picture `r` times as large; null: it changes the object */
+/* itself (DisplayObject.bigShadow). aloneAt: where that belongs */
+BitmapFilter *BitmapFilter_shadowAlone(BitmapFilter *self, Number r)
+{
+	AS3_SELF(self);
+	return NULL;
+	return NULL;
+}
+
+int32_t BitmapFilter_aloneAt(BitmapFilter *self)
+{
+	AS3_SELF(self);
+	return BitmapFilter_BELOW;
+	return 0;
+}
+
+/* all that a gradient filter is made of, into h (filterKey) */
+Number BitmapFilter_gradientKey(Number h, As3List *of, As3List *colors, As3List *alphas, As3List *ratios, const char *type, bool knockout)
+{
+	Number v = NAN;
+	As3List *list = NULL;
+	int32_t i = 0;
+	uint32_t _i1;
+	As3List *_l1;
+	uint32_t _i2;
+	As3List *_l2;
+	Number _t3;
+	for (_l1 = list_values(of), _i1 = 0; _l1 != NULL && _i1 < _l1->length; _i1++) {
+		if (!list_has_item(_l1, _i1))
+			continue;
+		v = List_getNum(_l1, _i1);
+		h = ((h * 0.97) + (v * 3.1));
+	}
+	for (_l2 = list_values(LIST(any_obj(colors), any_obj(alphas), any_obj(ratios))), _i2 = 0; _l2 != NULL && _i2 < _l2->length; _i2++) {
+		if (!list_has_item(_l2, _i2))
+			continue;
+		list = ((As3List *)List_getObj(_l2, _i2));
+		for (i = 0; (list != NULL) && ((int64_t)i < (int64_t)(List_length(AS3_NN(As3List *, list)))); i++) {
+			h = (_t3 = (h * 0.97), (_t3 + (List_getNum(list, i) * (((list == colors) ? 0.00013 : 2.3)))));
+		}
+		h = ((h * 0.97) + 7.0);
+	}
+	return (((((h * 0.97) + ((as3_streq(type, "inner") ? 11.0 : (as3_streq(type, "outer") ? 13.0 : 17.0))))) * 0.97) + ((knockout ? 19.0 : 0.0)));
+	return NAN;
+}
+
+/* (of a bevel and the gradient filters: the outer part below the object is none of what it covers) */
+int32_t BitmapFilter_typeAt(const char *type, bool knockout)
+{
+	return (knockout ? BitmapFilter_INSTEAD : (as3_streq(type, "outer") ? BitmapFilter_BELOW : BitmapFilter_ABOVE));
+	return 0;
+}
+
+/* ---- helpers for the filters --------------------------------------------------------------- */
 As3List *BitmapFilter_read(BitmapData *source, Rectangle *r)
 {
 	int32_t w = 0;
@@ -161,7 +212,7 @@ As3List *BitmapFilter_read(BitmapData *source, Rectangle *r)
 	uint32_t _t3;
 	w = AS3_INT(r->width);
 	h = AS3_INT(r->height);
-	px = Vector_make(List_filled(AS3_INT(((Number)w * h)), any_num(0)), false);
+	px = Vector_make(List_filledUints(AS3_INT(((Number)w * h)), any_num(0)), false);
 	for (y = 0; y < h; y++) {
 		for (x = 0; x < w; x++) {
 			_t1 = px, _t2 = (((Number)y * w) + x), _t3 = BitmapData_getPixel32((BitmapData *)source, AS3_INT((r->x + x)), AS3_INT((r->y + y))), List_set(_t1, AS3_INT(_t2), any_num(_t3));
@@ -177,152 +228,9 @@ void BitmapFilter_write(BitmapData *target, As3List *px, int32_t w, int32_t h, P
 	int32_t x = 0;
 	for (y = 0; y < h; y++) {
 		for (x = 0; x < w; x++) {
-			BitmapData_setPixel32((BitmapData *)target, AS3_INT((p->x + x)), AS3_INT((p->y + y)), AS3_UINT(any_to_num(List_get(px, AS3_INT((((Number)y * w) + x))))));
+			BitmapData_setPixel32((BitmapData *)target, AS3_INT((p->x + x)), AS3_INT((p->y + y)), AS3_UINT(List_getNum(px, AS3_INT((((Number)y * w) + x)))));
 		}
 	}
-}
-
-/* src over dst (both ARGB, not premultiplied) */
-uint32_t BitmapFilter_over(uint32_t src, uint32_t dst)
-{
-	Number sa = NAN;
-	Number da = NAN;
-	Number oa = NAN;
-	uint32_t r = 0;
-	uint32_t g = 0;
-	uint32_t b = 0;
-	sa = ((Number)(AS3_SHR((int32_t)(src), 24)) / 255);
-	da = ((Number)(AS3_SHR((int32_t)(dst), 24)) / 255);
-	oa = (sa + (da * ((1 - sa))));
-	if (oa <= 0) {
-		return 0;
-	}
-	r = AS3_UINT(Math_round(((Number)((((((AS3_SAR((int32_t)(src), 16)) & 255)) * sa) + (((((AS3_SAR((int32_t)(dst), 16)) & 255)) * da) * ((1 - sa))))) / oa)));
-	g = AS3_UINT(Math_round(((Number)((((((AS3_SAR((int32_t)(src), 8)) & 255)) * sa) + (((((AS3_SAR((int32_t)(dst), 8)) & 255)) * da) * ((1 - sa))))) / oa)));
-	b = AS3_UINT(Math_round(((Number)((((((int32_t)(src) & 255)) * sa) + (((((int32_t)(dst) & 255)) * da) * ((1 - sa))))) / oa)));
-	return AS3_UINT(((((((int32_t)((uint32_t)(int32_t)(AS3_UINT(Math_round((oa * 255)))) << (24 & 31)))) | (((int32_t)((uint32_t)(int32_t)(r) << (16 & 31))))) | (((int32_t)((uint32_t)(int32_t)(g) << (8 & 31))))) | (int32_t)(b)));
-	return 0;
-}
-
-/* the source's alpha (inverted for an inner glow), blurred, as 0..255 per pixel (gradient filters) */
-As3List *BitmapFilter_alphaPlane(As3List *src, int32_t w, int32_t h, bool invert, Number blurX, Number blurY, int32_t quality)
-{
-	As3List *plane = NULL;
-	int32_t i = 0;
-	uint32_t a = 0;
-	As3List *_t1;
-	int32_t _t2;
-	int32_t _t3;
-	int32_t _t4;
-	int32_t _t5;
-	plane = Vector_make(List_filled(AS3_INT(((Number)w * h)), any_num(0)), false);
-	for (i = 0; i < ((Number)w * h); i++) {
-		a = AS3_SHR((int32_t)(AS3_UINT(any_to_num(List_get(src, i)))), 24);
-		List_set(plane, i, any_num(AS3_UINT(((int32_t)((uint32_t)(AS3_INT(((invert ? (Number)(((int64_t)255 - a)) : (Number)(a))))) << (24 & 31))))));
-	}
-	_t1 = plane, _t2 = w, _t3 = h, _t4 = AS3_INT(((Number)blurX / 2)), _t5 = AS3_INT(((Number)blurY / 2)), BitmapFilter_boxBlur(_t1, _t2, _t3, _t4, _t5, AS3_INT(Math_max(1, quality)));
-	for (i = 0; i < ((Number)w * h); i++) {
-		List_set(plane, i, any_num(AS3_SHR((int32_t)(AS3_UINT(any_to_num(List_get(plane, i)))), 24)));
-	}
-	return plane;
-	return NULL;
-}
-
-/* a plane's value at x, y (`outside` past its edges) */
-uint32_t BitmapFilter_planeAt(As3List *plane, int32_t w, int32_t h, int32_t x, int32_t y, uint32_t outside)
-{
-	return ((((((x >= 0) && (y >= 0)) && (x < w)) && (y < h))) ? AS3_UINT(any_to_num(List_get(plane, AS3_INT((((Number)y * w) + x))))) : outside);
-	return 0;
-}
-
-/* the colour of a gradient (colors, alphas 0..1, ratios 0..255) at position v (0..255), as ARGB */
-uint32_t BitmapFilter_gradientAt(As3List *colors, As3List *alphas, As3List *ratios, Number v)
-{
-	int32_t n = 0;
-	Number r0 = NAN;
-	int32_t i = 0;
-	Number r1 = NAN;
-	Number t = NAN;
-	uint32_t c0 = 0;
-	uint32_t c1 = 0;
-	int32_t _t1;
-	int32_t _t2;
-	int32_t _t3;
-	n = AS3_INT(((colors == NULL) ? 0 : (Number)(List_length(AS3_NN(As3List *, colors)))));
-	if (n == 0) {
-		return 0;
-	}
-	r0 = BitmapFilter_ratio(ratios, 0, n);
-	if ((n == 1) || (v <= r0)) {
-		return BitmapFilter_stop(colors, alphas, 0);
-	}
-	for (i = 1; i < n; i++) {
-		r1 = BitmapFilter_ratio(ratios, i, n);
-		if (v <= r1) {
-			t = ((r1 > r0) ? ((Number)((v - r0)) / ((r1 - r0))) : 1);
-			c0 = BitmapFilter_stop(colors, alphas, (int32_t)(uint32_t)(((int64_t)i - 1)));
-			c1 = BitmapFilter_stop(colors, alphas, i);
-			return AS3_UINT((_t3 = (_t2 = (_t1 = (((int32_t)((uint32_t)(int32_t)(BitmapFilter_mix(AS3_SHR((int32_t)(c0), 24), AS3_SHR((int32_t)(c1), 24), t)) << (24 & 31)))), (_t1 | (((int32_t)((uint32_t)(int32_t)(BitmapFilter_mix(AS3_UINT(((AS3_SAR((int32_t)(c0), 16)) & 255)), AS3_UINT(((AS3_SAR((int32_t)(c1), 16)) & 255)), t)) << (16 & 31)))))), (_t2 | (((int32_t)((uint32_t)(int32_t)(BitmapFilter_mix(AS3_UINT(((AS3_SAR((int32_t)(c0), 8)) & 255)), AS3_UINT(((AS3_SAR((int32_t)(c1), 8)) & 255)), t)) << (8 & 31)))))), (_t3 | (int32_t)(BitmapFilter_mix(AS3_UINT(((int32_t)(c0) & 255)), AS3_UINT(((int32_t)(c1) & 255)), t)))));
-		}
-		r0 = r1;
-	}
-	return BitmapFilter_stop(colors, alphas, (int32_t)(uint32_t)(((int64_t)n - 1)));
-	return 0;
-}
-
-Number BitmapFilter_ratio(As3List *ratios, int32_t i, int32_t n)
-{
-	return (((ratios != NULL) && ((int64_t)i < (int64_t)(List_length(AS3_NN(As3List *, ratios))))) ? any_to_num(List_get(ratios, i)) : (((n > 1) ? ((Number)((Number)i * 255) / (((int64_t)n - 1))) : 0)));
-	return NAN;
-}
-
-uint32_t BitmapFilter_stop(As3List *colors, As3List *alphas, int32_t i)
-{
-	Number a = NAN;
-	int32_t _t1;
-	a = (((alphas != NULL) && ((int64_t)i < (int64_t)(List_length(AS3_NN(As3List *, alphas))))) ? any_to_num(List_get(alphas, i)) : 1);
-	return AS3_UINT((_t1 = (((int32_t)((uint32_t)(int32_t)(AS3_UINT(Math_round((Math_max(0, Math_min(1, a)) * 255)))) << (24 & 31)))), (_t1 | (((int32_t)(AS3_UINT(any_to_num(List_get(colors, i)))) & 0xFFFFFF)))));
-	return 0;
-}
-
-uint32_t BitmapFilter_mix(uint32_t a, uint32_t b, Number t)
-{
-	uint32_t _t1;
-	Number _t2;
-	return AS3_UINT(Math_round((_t1 = a, (_t1 + (((_t2 = (Number)(b), (_t2 - (Number)(a)))) * t)))));
-	return 0;
-}
-
-/* ARGB with its alpha scaled by k (0..1) */
-uint32_t BitmapFilter_fade(uint32_t c, Number k)
-{
-	uint32_t _t1;
-	return AS3_UINT(((((int32_t)((uint32_t)(int32_t)(AS3_UINT(Math_round((_t1 = (AS3_SHR((int32_t)(c), 24)), (_t1 * Math_max(0, Math_min(1, k))))))) << (24 & 31)))) | (((int32_t)(c) & 0xFFFFFF))));
-	return 0;
-}
-
-/* a gradient filter's colour g put with the source pixel s: inner tints the object (its alpha */
-/* stays), outer goes under it, full over it; knockout leaves the object out */
-uint32_t BitmapFilter_gradientPut(uint32_t s, uint32_t g, const char *type, bool knockout)
-{
-	Number sa = NAN;
-	Number k = NAN;
-	int32_t _t1;
-	int32_t _t2;
-	int32_t _t3;
-	sa = ((Number)(AS3_SHR((int32_t)(s), 24)) / 255);
-	if (as3_streq(type, "inner")) {
-		if (knockout) {
-			return BitmapFilter_fade(g, sa);
-		}
-		k = ((Number)(AS3_SHR((int32_t)(g), 24)) / 255);
-		return AS3_UINT((_t3 = (_t2 = (_t1 = (((int32_t)(s) & (int32_t)(0xFF000000u))), (_t1 | (((int32_t)((uint32_t)(int32_t)(BitmapFilter_mix(AS3_UINT(((AS3_SAR((int32_t)(s), 16)) & 255)), AS3_UINT(((AS3_SAR((int32_t)(g), 16)) & 255)), k)) << (16 & 31)))))), (_t2 | (((int32_t)((uint32_t)(int32_t)(BitmapFilter_mix(AS3_UINT(((AS3_SAR((int32_t)(s), 8)) & 255)), AS3_UINT(((AS3_SAR((int32_t)(g), 8)) & 255)), k)) << (8 & 31)))))), (_t3 | (int32_t)(BitmapFilter_mix(AS3_UINT(((int32_t)(s) & 255)), AS3_UINT(((int32_t)(g) & 255)), k)))));
-	}
-	if (as3_streq(type, "outer")) {
-		return (knockout ? BitmapFilter_fade(g, (1 - sa)) : BitmapFilter_over(s, g));
-	}
-	return (knockout ? g : BitmapFilter_over(g, s));
-	return 0;
 }
 
 /* a shadow / glow: the source's alpha, blurred, in one colour, `dx` `dy` away, under the source */

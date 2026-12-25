@@ -9,6 +9,7 @@ const As3Class Vector3D_class = {
 	"Vector3D", NULL, NULL,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "flash.geom::Vector3D",
 };
 
 Vector3D *Vector3D_new(Number x, Number y, Number z, Number w)
@@ -85,7 +86,6 @@ void Vector3D_copyFrom(Vector3D *self, Vector3D *a)
 	self->x = AS3_NN(Vector3D *, a)->x;
 	self->y = AS3_NN(Vector3D *, a)->y;
 	self->z = AS3_NN(Vector3D *, a)->z;
-	self->w = AS3_NN(Vector3D *, a)->w;
 }
 
 void Vector3D_setTo(Vector3D *self, Number x, Number y, Number z)

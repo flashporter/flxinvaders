@@ -9,6 +9,7 @@ const As3Class ListenerEntry_class = {
 	"ListenerEntry", NULL, NULL,
 	.gcRefs = ListenerEntry_gcRefs,
 	.gcRefCount = 2,
+	.qualified = "flash.events::ListenerEntry",
 };
 
 ListenerEntry *ListenerEntry_new(Any listener, bool useCapture, int32_t priority, Any weak)

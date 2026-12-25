@@ -50,6 +50,7 @@ const As3Class FlxObject_class = {
 	.gvt = &FlxObject_gvt,
 	.gcRefs = FlxObject_gcRefs,
 	.gcRefCount = 10,
+	.qualified = "org.flixel::FlxObject",
 };
 
 FlxObject *FlxObject_new(Number X, Number Y, Number Width, Number Height)
@@ -243,7 +244,7 @@ void FlxObject_draw(FlxObject *self)
  *
  * @param	Camera	Which camera to draw the debug visuals to.
  */
-void FlxObject_drawDebug(FlxObject *self, FlxCamera *Camera)
+void FlxObject_drawDebug(FlxObject *self, FlxCamera *Camera_)
 {
 	Number boundingBoxX = NAN;
 	Number boundingBoxY = NAN;
@@ -258,13 +259,13 @@ void FlxObject_drawDebug(FlxObject *self, FlxCamera *Camera)
 	BitmapData *_t5;
 	Matrix *_t6;
 	AS3_SELF(self);
-	if (Camera == NULL) {
-		Camera = FlxG_camera;
+	if (Camera_ == NULL) {
+		Camera_ = FlxG_camera;
 	}
 	/* get bounding box coordinates */
-	boundingBoxX = (_t1 = self->x, (_t1 - AS3_INT((AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera)->scroll)->x * AS3_NN(FlxPoint *, self->scrollFactor)->x))));
+	boundingBoxX = (_t1 = self->x, (_t1 - AS3_INT((AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera_)->scroll)->x * AS3_NN(FlxPoint *, self->scrollFactor)->x))));
 	/* copied from getScreenXY() */
-	boundingBoxY = (_t2 = self->y, (_t2 - AS3_INT((AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera)->scroll)->y * AS3_NN(FlxPoint *, self->scrollFactor)->y))));
+	boundingBoxY = (_t2 = self->y, (_t2 - AS3_INT((AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera_)->scroll)->y * AS3_NN(FlxPoint *, self->scrollFactor)->y))));
 	boundingBoxX = AS3_INT((boundingBoxX + ((((boundingBoxX > 0)) ? 0.0000001 : (-0.0000001)))));
 	boundingBoxY = AS3_INT((boundingBoxY + ((((boundingBoxY > 0)) ? 0.0000001 : (-0.0000001)))));
 	boundingBoxWidth = AS3_INT((((_t3 = self->width, (_t3 != AS3_INT(self->width)))) ? self->width : (self->width - 1)));
@@ -291,7 +292,7 @@ void FlxObject_drawDebug(FlxObject *self, FlxCamera *Camera)
 	Graphics_lineTo((Graphics *)gfx, boundingBoxX, (boundingBoxY + boundingBoxHeight));
 	Graphics_lineTo((Graphics *)gfx, boundingBoxX, boundingBoxY);
 	/* draw graphics shape to camera buffer */
-	_t5 = AS3_NN(FlxCamera *, Camera)->buffer, _t6 = as3_copy((Matrix[]){{1, 0, 0, 1, 0, 0}}, sizeof(Matrix)), DisplayObject_drawOnto((DisplayObject *)FlxG_flashGfxSprite, _t5, false, _t6, false, as3_copy((ColorTransform[]){{1, 1, 1, 1, 0, 0, 0, 0}}, sizeof(ColorTransform)), NULL, NULL, false);
+	_t5 = AS3_NN(FlxCamera *, Camera_)->buffer, _t6 = as3_copy((Matrix[]){{1, 0, 0, 1, 0, 0}}, sizeof(Matrix)), DisplayObject_drawOnto((DisplayObject *)FlxG_flashGfxSprite, _t5, false, _t6, false, as3_copy((ColorTransform[]){{1, 1, 1, 1, 0, 0, 0, 0}}, sizeof(ColorTransform)), NULL, NULL, false);
 }
 
 /**
@@ -490,7 +491,7 @@ void FlxObject_updatePathMotion(FlxObject *self)
  *
  * @return	Whether or not the two objects overlap.
  */
-bool FlxObject_overlaps(FlxObject *self, FlxBasic *ObjectOrGroup, bool InScreenSpace, FlxCamera *Camera)
+bool FlxObject_overlaps(FlxObject *self, FlxBasic *ObjectOrGroup, bool InScreenSpace, FlxCamera *Camera_)
 {
 	bool results = false;
 	uint32_t i = 0;
@@ -506,7 +507,7 @@ bool FlxObject_overlaps(FlxObject *self, FlxBasic *ObjectOrGroup, bool InScreenS
 		i = 0;
 		members = AS3_NN(FlxGroup *, (AS3_AS((void *)ObjectOrGroup, FlxGroup)))->members;
 		while ((int64_t)i < (int64_t)4) {
-			if (_t3 = AS3_ANY_TO(FlxBasic *, (_t1 = members, _t2 = i++, List_getU(_t1, _t2)), &FlxBasic_class), V_FlxObject_overlaps(self, _t3, InScreenSpace, Camera)) {
+			if (_t3 = AS3_ANY_TO(FlxBasic *, (_t1 = members, _t2 = i++, List_getU(_t1, _t2)), &FlxBasic_class), V_FlxObject_overlaps(self, _t3, InScreenSpace, Camera_)) {
 				results = true;
 			}
 		}
@@ -515,17 +516,17 @@ bool FlxObject_overlaps(FlxObject *self, FlxBasic *ObjectOrGroup, bool InScreenS
 	if (as3_is((void *)ObjectOrGroup, &FlxTilemap_class)) {
 		/* Since tilemap's have to be the caller, not the target, to do proper tile-based collisions, */
 		/* we redirect the call to the tilemap overlap here. */
-		return V_FlxObject_overlaps((AS3_AS((void *)ObjectOrGroup, FlxTilemap)), (FlxBasic *)self, InScreenSpace, Camera);
+		return V_FlxObject_overlaps((AS3_AS((void *)ObjectOrGroup, FlxTilemap)), (FlxBasic *)self, InScreenSpace, Camera_);
 	}
 	object = AS3_AS((void *)ObjectOrGroup, FlxObject);
 	if (!InScreenSpace) {
 		return ((((((AS3_NN(FlxObject *, object)->x + AS3_NN(FlxObject *, object)->width) > self->x)) && ((AS3_NN(FlxObject *, object)->x < (self->x + self->width)))) && (((AS3_NN(FlxObject *, object)->y + AS3_NN(FlxObject *, object)->height) > self->y))) && ((AS3_NN(FlxObject *, object)->y < (self->y + self->height))));
 	}
-	if (Camera == NULL) {
-		Camera = FlxG_camera;
+	if (Camera_ == NULL) {
+		Camera_ = FlxG_camera;
 	}
-	objectScreenPos = FlxObject_getScreenXY((FlxObject *)object, NULL, Camera);
-	FlxObject_getScreenXY((FlxObject *)self, self->_point, Camera);
+	objectScreenPos = FlxObject_getScreenXY((FlxObject *)object, NULL, Camera_);
+	FlxObject_getScreenXY((FlxObject *)self, self->_point, Camera_);
 	return ((((((AS3_NN(FlxPoint *, objectScreenPos)->x + AS3_NN(FlxObject *, object)->width) > AS3_NN(FlxPoint *, self->_point)->x)) && ((AS3_NN(FlxPoint *, objectScreenPos)->x < (AS3_NN(FlxPoint *, self->_point)->x + self->width)))) && (((AS3_NN(FlxPoint *, objectScreenPos)->y + AS3_NN(FlxObject *, object)->height) > AS3_NN(FlxPoint *, self->_point)->y))) && ((AS3_NN(FlxPoint *, objectScreenPos)->y < (AS3_NN(FlxPoint *, self->_point)->y + self->height))));
 	return false;
 }
@@ -543,7 +544,7 @@ bool FlxObject_overlaps(FlxObject *self, FlxBasic *ObjectOrGroup, bool InScreenS
  *
  * @return	Whether or not the two objects overlap.
  */
-bool FlxObject_overlapsAt(FlxObject *self, Number X, Number Y, FlxBasic *ObjectOrGroup, bool InScreenSpace, FlxCamera *Camera)
+bool FlxObject_overlapsAt(FlxObject *self, Number X, Number Y, FlxBasic *ObjectOrGroup, bool InScreenSpace, FlxCamera *Camera_)
 {
 	bool results = false;
 	FlxBasic *basic = NULL;
@@ -567,7 +568,7 @@ bool FlxObject_overlapsAt(FlxObject *self, Number X, Number Y, FlxBasic *ObjectO
 		i = 0;
 		members = AS3_NN(FlxGroup *, (AS3_AS((void *)ObjectOrGroup, FlxGroup)))->members;
 		while ((int64_t)i < (int64_t)4) {
-			if (_t1 = X, _t2 = Y, _t5 = AS3_ANY_TO(FlxBasic *, (_t3 = members, _t4 = i++, List_getU(_t3, _t4)), &FlxBasic_class), V_FlxObject_overlapsAt(self, _t1, _t2, _t5, InScreenSpace, Camera)) {
+			if (_t1 = X, _t2 = Y, _t5 = AS3_ANY_TO(FlxBasic *, (_t3 = members, _t4 = i++, List_getU(_t3, _t4)), &FlxBasic_class), V_FlxObject_overlapsAt(self, _t1, _t2, _t5, InScreenSpace, Camera_)) {
 				results = true;
 			}
 		}
@@ -579,19 +580,19 @@ bool FlxObject_overlapsAt(FlxObject *self, Number X, Number Y, FlxBasic *ObjectO
 		/* However, since this is overlapsAt(), we also have to invent the appropriate position for the tilemap. */
 		/* So we calculate the offset between the player and the requested position, and subtract that from the tilemap. */
 		tilemap = AS3_AS((void *)ObjectOrGroup, FlxTilemap);
-		return V_FlxObject_overlapsAt(tilemap, (AS3_NN(FlxTilemap *, tilemap)->x - ((X - self->x))), (AS3_NN(FlxTilemap *, tilemap)->y - ((Y - self->y))), (FlxBasic *)self, InScreenSpace, Camera);
+		return V_FlxObject_overlapsAt(tilemap, (AS3_NN(FlxTilemap *, tilemap)->x - ((X - self->x))), (AS3_NN(FlxTilemap *, tilemap)->y - ((Y - self->y))), (FlxBasic *)self, InScreenSpace, Camera_);
 	}
 	object = AS3_AS((void *)ObjectOrGroup, FlxObject);
 	if (!InScreenSpace) {
 		return ((((((AS3_NN(FlxObject *, object)->x + AS3_NN(FlxObject *, object)->width) > X)) && ((AS3_NN(FlxObject *, object)->x < (X + self->width)))) && (((AS3_NN(FlxObject *, object)->y + AS3_NN(FlxObject *, object)->height) > Y))) && ((AS3_NN(FlxObject *, object)->y < (Y + self->height))));
 	}
-	if (Camera == NULL) {
-		Camera = FlxG_camera;
+	if (Camera_ == NULL) {
+		Camera_ = FlxG_camera;
 	}
-	objectScreenPos = FlxObject_getScreenXY((FlxObject *)object, NULL, Camera);
-	_t6 = self->_point, AS3_NN(FlxPoint *, _t6)->x = (_t7 = X, (_t7 - AS3_INT((AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera)->scroll)->x * AS3_NN(FlxPoint *, self->scrollFactor)->x))));
+	objectScreenPos = FlxObject_getScreenXY((FlxObject *)object, NULL, Camera_);
+	_t6 = self->_point, AS3_NN(FlxPoint *, _t6)->x = (_t7 = X, (_t7 - AS3_INT((AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera_)->scroll)->x * AS3_NN(FlxPoint *, self->scrollFactor)->x))));
 	/* copied from getScreenXY() */
-	_t8 = self->_point, AS3_NN(FlxPoint *, _t8)->y = (_t9 = Y, (_t9 - AS3_INT((AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera)->scroll)->y * AS3_NN(FlxPoint *, self->scrollFactor)->y))));
+	_t8 = self->_point, AS3_NN(FlxPoint *, _t8)->y = (_t9 = Y, (_t9 - AS3_INT((AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera_)->scroll)->y * AS3_NN(FlxPoint *, self->scrollFactor)->y))));
 	AS3_NN(FlxPoint *, self->_point)->x += (((AS3_NN(FlxPoint *, self->_point)->x > 0)) ? 0.0000001 : (-0.0000001));
 	AS3_NN(FlxPoint *, self->_point)->y += (((AS3_NN(FlxPoint *, self->_point)->y > 0)) ? 0.0000001 : (-0.0000001));
 	return ((((((AS3_NN(FlxPoint *, objectScreenPos)->x + AS3_NN(FlxObject *, object)->width) > AS3_NN(FlxPoint *, self->_point)->x)) && ((AS3_NN(FlxPoint *, objectScreenPos)->x < (AS3_NN(FlxPoint *, self->_point)->x + self->width)))) && (((AS3_NN(FlxPoint *, objectScreenPos)->y + AS3_NN(FlxObject *, object)->height) > AS3_NN(FlxPoint *, self->_point)->y))) && ((AS3_NN(FlxPoint *, objectScreenPos)->y < (AS3_NN(FlxPoint *, self->_point)->y + self->height))));
@@ -607,20 +608,20 @@ bool FlxObject_overlapsAt(FlxObject *self, Number X, Number Y, FlxBasic *ObjectO
  *
  * @return	Whether or not the point overlaps this object.
  */
-bool FlxObject_overlapsPoint(FlxObject *self, FlxPoint *Point, bool InScreenSpace, FlxCamera *Camera)
+bool FlxObject_overlapsPoint(FlxObject *self, FlxPoint *Point_, bool InScreenSpace, FlxCamera *Camera_)
 {
 	Number X = NAN;
 	Number Y = NAN;
 	AS3_SELF(self);
 	if (!InScreenSpace) {
-		return (((((AS3_NN(FlxPoint *, Point)->x > self->x)) && ((AS3_NN(FlxPoint *, Point)->x < (self->x + self->width)))) && ((AS3_NN(FlxPoint *, Point)->y > self->y))) && ((AS3_NN(FlxPoint *, Point)->y < (self->y + self->height))));
+		return (((((AS3_NN(FlxPoint *, Point_)->x > self->x)) && ((AS3_NN(FlxPoint *, Point_)->x < (self->x + self->width)))) && ((AS3_NN(FlxPoint *, Point_)->y > self->y))) && ((AS3_NN(FlxPoint *, Point_)->y < (self->y + self->height))));
 	}
-	if (Camera == NULL) {
-		Camera = FlxG_camera;
+	if (Camera_ == NULL) {
+		Camera_ = FlxG_camera;
 	}
-	X = (AS3_NN(FlxPoint *, Point)->x - AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera)->scroll)->x);
-	Y = (AS3_NN(FlxPoint *, Point)->y - AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera)->scroll)->y);
-	FlxObject_getScreenXY((FlxObject *)self, self->_point, Camera);
+	X = (AS3_NN(FlxPoint *, Point_)->x - AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera_)->scroll)->x);
+	Y = (AS3_NN(FlxPoint *, Point_)->y - AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera_)->scroll)->y);
+	FlxObject_getScreenXY((FlxObject *)self, self->_point, Camera_);
 	return (((((X > AS3_NN(FlxPoint *, self->_point)->x)) && ((X < (AS3_NN(FlxPoint *, self->_point)->x + self->width)))) && ((Y > AS3_NN(FlxPoint *, self->_point)->y))) && ((Y < (AS3_NN(FlxPoint *, self->_point)->y + self->height))));
 	return false;
 }
@@ -632,14 +633,14 @@ bool FlxObject_overlapsPoint(FlxObject *self, FlxPoint *Point, bool InScreenSpac
  *
  * @return	Whether the object is on screen or not.
  */
-bool FlxObject_onScreen(FlxObject *self, FlxCamera *Camera)
+bool FlxObject_onScreen(FlxObject *self, FlxCamera *Camera_)
 {
 	AS3_SELF(self);
-	if (Camera == NULL) {
-		Camera = FlxG_camera;
+	if (Camera_ == NULL) {
+		Camera_ = FlxG_camera;
 	}
-	FlxObject_getScreenXY((FlxObject *)self, self->_point, Camera);
-	return ((((((AS3_NN(FlxPoint *, self->_point)->x + self->width) > 0)) && ((AS3_NN(FlxPoint *, self->_point)->x < AS3_NN(FlxCamera *, Camera)->width))) && (((AS3_NN(FlxPoint *, self->_point)->y + self->height) > 0))) && ((AS3_NN(FlxPoint *, self->_point)->y < AS3_NN(FlxCamera *, Camera)->height)));
+	FlxObject_getScreenXY((FlxObject *)self, self->_point, Camera_);
+	return ((((((AS3_NN(FlxPoint *, self->_point)->x + self->width) > 0)) && ((AS3_NN(FlxPoint *, self->_point)->x < AS3_NN(FlxCamera *, Camera_)->width))) && (((AS3_NN(FlxPoint *, self->_point)->y + self->height) > 0))) && ((AS3_NN(FlxPoint *, self->_point)->y < AS3_NN(FlxCamera *, Camera_)->height)));
 	return false;
 }
 
@@ -651,24 +652,24 @@ bool FlxObject_onScreen(FlxObject *self, FlxCamera *Camera)
  *
  * @return	The <code>Point</code> you passed in, or a new <code>Point</code> if you didn't pass one, containing the screen X and Y position of this object.
  */
-FlxPoint *FlxObject_getScreenXY(FlxObject *self, FlxPoint *Point, FlxCamera *Camera)
+FlxPoint *FlxObject_getScreenXY(FlxObject *self, FlxPoint *Point_, FlxCamera *Camera_)
 {
 	FlxPoint *_t1;
 	Number _t2;
 	FlxPoint *_t3;
 	Number _t4;
 	AS3_SELF(self);
-	if (Point == NULL) {
-		Point = FlxPoint_new(0, 0);
+	if (Point_ == NULL) {
+		Point_ = FlxPoint_new(0, 0);
 	}
-	if (Camera == NULL) {
-		Camera = FlxG_camera;
+	if (Camera_ == NULL) {
+		Camera_ = FlxG_camera;
 	}
-	_t1 = Point, AS3_NN(FlxPoint *, _t1)->x = (_t2 = self->x, (_t2 - AS3_INT((AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera)->scroll)->x * AS3_NN(FlxPoint *, self->scrollFactor)->x))));
-	_t3 = Point, AS3_NN(FlxPoint *, _t3)->y = (_t4 = self->y, (_t4 - AS3_INT((AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera)->scroll)->y * AS3_NN(FlxPoint *, self->scrollFactor)->y))));
-	AS3_NN(FlxPoint *, Point)->x += (((AS3_NN(FlxPoint *, Point)->x > 0)) ? 0.0000001 : (-0.0000001));
-	AS3_NN(FlxPoint *, Point)->y += (((AS3_NN(FlxPoint *, Point)->y > 0)) ? 0.0000001 : (-0.0000001));
-	return Point;
+	_t1 = Point_, AS3_NN(FlxPoint *, _t1)->x = (_t2 = self->x, (_t2 - AS3_INT((AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera_)->scroll)->x * AS3_NN(FlxPoint *, self->scrollFactor)->x))));
+	_t3 = Point_, AS3_NN(FlxPoint *, _t3)->y = (_t4 = self->y, (_t4 - AS3_INT((AS3_NN(FlxPoint *, AS3_NN(FlxCamera *, Camera_)->scroll)->y * AS3_NN(FlxPoint *, self->scrollFactor)->y))));
+	AS3_NN(FlxPoint *, Point_)->x += (((AS3_NN(FlxPoint *, Point_)->x > 0)) ? 0.0000001 : (-0.0000001));
+	AS3_NN(FlxPoint *, Point_)->y += (((AS3_NN(FlxPoint *, Point_)->y > 0)) ? 0.0000001 : (-0.0000001));
+	return Point_;
 	return NULL;
 }
 
@@ -731,15 +732,15 @@ void FlxObject_set_solid(FlxObject *self, bool Solid)
  *
  * @return	A <code>FlxPoint</code> object containing the midpoint of this object in world coordinates.
  */
-FlxPoint *FlxObject_getMidpoint(FlxObject *self, FlxPoint *Point)
+FlxPoint *FlxObject_getMidpoint(FlxObject *self, FlxPoint *Point_)
 {
 	AS3_SELF(self);
-	if (Point == NULL) {
-		Point = FlxPoint_new(0, 0);
+	if (Point_ == NULL) {
+		Point_ = FlxPoint_new(0, 0);
 	}
-	AS3_NN(FlxPoint *, Point)->x = (self->x + (self->width * 0.5));
-	AS3_NN(FlxPoint *, Point)->y = (self->y + (self->height * 0.5));
-	return Point;
+	AS3_NN(FlxPoint *, Point_)->x = (self->x + (self->width * 0.5));
+	AS3_NN(FlxPoint *, Point_)->y = (self->y + (self->height * 0.5));
+	return Point_;
 	return NULL;
 }
 

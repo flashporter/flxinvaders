@@ -6,6 +6,7 @@ const char *KeyboardEvent_KEY_UP = "keyUp";
 
 static const GameVT KeyboardEvent_gvt = {
 	.Event_clone = (void *)KeyboardEvent_clone,
+	.Event_toString = (void *)Event_toString,
 };
 static const As3GcRef KeyboardEvent_gcRefs[] = {
 	{(uint16_t)offsetof(KeyboardEvent, type), 0},
@@ -17,6 +18,7 @@ const As3Class KeyboardEvent_class = {
 	.gvt = &KeyboardEvent_gvt,
 	.gcRefs = KeyboardEvent_gcRefs,
 	.gcRefCount = 3,
+	.qualified = "flash.events::KeyboardEvent",
 };
 
 KeyboardEvent *KeyboardEvent_new(const char *type, bool bubbles, bool cancelable, uint32_t charCodeValue, uint32_t keyCodeValue, uint32_t keyLocationValue, bool ctrlKeyValue, bool altKeyValue, bool shiftKeyValue)

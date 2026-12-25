@@ -9,9 +9,10 @@ const As3Class FlxTilemapBuffer_class = {
 	"FlxTilemapBuffer", NULL, NULL,
 	.gcRefs = FlxTilemapBuffer_gcRefs,
 	.gcRefCount = 2,
+	.qualified = "org.flixel.system::FlxTilemapBuffer",
 };
 
-FlxTilemapBuffer *FlxTilemapBuffer_new(Number TileWidth, Number TileHeight, uint32_t WidthInTiles, uint32_t HeightInTiles, FlxCamera *Camera)
+FlxTilemapBuffer *FlxTilemapBuffer_new(Number TileWidth, Number TileHeight, uint32_t WidthInTiles, uint32_t HeightInTiles, FlxCamera *Camera_)
 {
 	FlxTilemapBuffer *self = as3_alloc_class_obj(sizeof *self);
 	self->klass = &FlxTilemapBuffer_class;
@@ -19,7 +20,7 @@ FlxTilemapBuffer *FlxTilemapBuffer_new(Number TileWidth, Number TileHeight, uint
 	self->y = NAN;
 	self->width = NAN;
 	self->height = NAN;
-	FlxTilemapBuffer_ctor(self, TileWidth, TileHeight, WidthInTiles, HeightInTiles, Camera);
+	FlxTilemapBuffer_ctor(self, TileWidth, TileHeight, WidthInTiles, HeightInTiles, Camera_);
 	return self;
 }
 
@@ -32,16 +33,16 @@ FlxTilemapBuffer *FlxTilemapBuffer_new(Number TileWidth, Number TileHeight, uint
  * @param HeightInTiles	How many tiles tall the tilemap is.
  * @param Camera		Which camera this buffer relates to.
  */
-void FlxTilemapBuffer_ctor(FlxTilemapBuffer *self, Number TileWidth, Number TileHeight, uint32_t WidthInTiles, uint32_t HeightInTiles, FlxCamera *Camera)
+void FlxTilemapBuffer_ctor(FlxTilemapBuffer *self, Number TileWidth, Number TileHeight, uint32_t WidthInTiles, uint32_t HeightInTiles, FlxCamera *Camera_)
 {
-	if (Camera == NULL) {
-		Camera = FlxG_camera;
+	if (Camera_ == NULL) {
+		Camera_ = FlxG_camera;
 	}
-	self->columns = AS3_UINT((FlxU_ceil(((Number)(AS3_NN(FlxCamera *, Camera)->width) / TileWidth)) + 1));
+	self->columns = AS3_UINT((FlxU_ceil(((Number)(AS3_NN(FlxCamera *, Camera_)->width) / TileWidth)) + 1));
 	if (self->columns > WidthInTiles) {
 		self->columns = WidthInTiles;
 	}
-	self->rows = AS3_UINT((FlxU_ceil(((Number)(AS3_NN(FlxCamera *, Camera)->height) / TileHeight)) + 1));
+	self->rows = AS3_UINT((FlxU_ceil(((Number)(AS3_NN(FlxCamera *, Camera_)->height) / TileHeight)) + 1));
 	if (self->rows > HeightInTiles) {
 		self->rows = HeightInTiles;
 	}
@@ -91,10 +92,10 @@ BitmapData *FlxTilemapBuffer_get_pixels(FlxTilemapBuffer *self)
  * @param	Camera		Which camera to draw the buffer onto.
  * @param	FlashPoint	Where to draw the buffer at in camera coordinates.
  */
-void FlxTilemapBuffer_draw(FlxTilemapBuffer *self, FlxCamera *Camera, Point *FlashPoint)
+void FlxTilemapBuffer_draw(FlxTilemapBuffer *self, FlxCamera *Camera_, Point *FlashPoint)
 {
 	AS3_SELF(self);
-	BitmapData_copyPixels((BitmapData *)(AS3_NN(FlxCamera *, Camera)->buffer), (const BitmapData *)self->_pixels, (*self->_flashRect), (*FlashPoint), true);
+	BitmapData_copyPixels((BitmapData *)(AS3_NN(FlxCamera *, Camera_)->buffer), (const BitmapData *)self->_pixels, (*self->_flashRect), (*FlashPoint), true);
 }
 
 void FlxTilemapBuffer_static_init(void)

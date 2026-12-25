@@ -96,7 +96,7 @@ int32_t UnicodeFold_fold(int32_t c)
 	while (lo <= hi) {
 		mid = AS3_SAR((int32_t)(uint32_t)((((int64_t)lo + hi))), 1);
 		at = AS3_INT(((Number)mid * 4));
-		if (c < any_to_num(List_get(UnicodeFold_FOLD, at))) {
+		if (c < List_getNum(UnicodeFold_FOLD, at)) {
 			hi = (int32_t)(uint32_t)(((int64_t)mid - 1));
 		} else if (c > any_to_num(List_getN(UnicodeFold_FOLD, (Number)(((int64_t)at + 1))))) {
 			lo = (int32_t)(uint32_t)(((int64_t)mid + 1));

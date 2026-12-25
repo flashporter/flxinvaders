@@ -11,6 +11,7 @@ const As3Class GraphicsTrianglePath_class = {
 	"GraphicsTrianglePath", NULL, NULL,
 	.gcRefs = GraphicsTrianglePath_gcRefs,
 	.gcRefCount = 4,
+	.qualified = "flash.display::GraphicsTrianglePath",
 };
 
 GraphicsTrianglePath *GraphicsTrianglePath_new(As3List *indices, As3List *vertices, As3List *uvtData, const char *culling)

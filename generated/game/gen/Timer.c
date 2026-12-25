@@ -5,6 +5,7 @@ static const GameVT Timer_gvt = {
 	.EventDispatcher_addEventListener = (void *)EventDispatcher_addEventListener,
 	.EventDispatcher_removeEventListener = (void *)EventDispatcher_removeEventListener,
 	.EventDispatcher_eventParent = (void *)EventDispatcher_eventParent,
+	.EventDispatcher_dispatchEvent = (void *)EventDispatcher_dispatchEvent,
 	.EventDispatcher_holdsMethodsWeakly = (void *)EventDispatcher_holdsMethodsWeakly,
 	.IEventDispatcher_addEventListener = (void *)EventDispatcher_addEventListener,
 	.IEventDispatcher_removeEventListener = (void *)EventDispatcher_removeEventListener,
@@ -21,6 +22,7 @@ const As3Class Timer_class = {
 	.gvt = &Timer_gvt,
 	.gcRefs = Timer_gcRefs,
 	.gcRefCount = 2,
+	.qualified = "flash.utils::Timer",
 };
 
 Timer *Timer_new(Number delay, int32_t repeatCount)
@@ -126,10 +128,10 @@ void Timer_fire(Timer *self)
 	/* another tick, one that stops the timer gets no TIMER_COMPLETE (audit OT-04, 2026-11-25; the */
 	/* order of Ruffle's Timer, which follows Flash Player) */
 	self->_currentCount++;
-	EventDispatcher_dispatchEvent((EventDispatcher *)self, (Event *)TimerEvent_new(TimerEvent_TIMER, false, false));
+	V_EventDispatcher_dispatchEvent(self, (Event *)TimerEvent_new(TimerEvent_TIMER, false, false));
 	if ((((int64_t)self->_id != (int64_t)0) && (self->_repeatCount > 0)) && (self->_currentCount >= self->_repeatCount)) {
 		Timer_stop((Timer *)self);
-		EventDispatcher_dispatchEvent((EventDispatcher *)self, (Event *)TimerEvent_new(TimerEvent_TIMER_COMPLETE, false, false));
+		V_EventDispatcher_dispatchEvent(self, (Event *)TimerEvent_new(TimerEvent_TIMER_COMPLETE, false, false));
 	}
 }
 

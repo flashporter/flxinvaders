@@ -7,11 +7,13 @@ int32_t GraphicsPathCommand_LINE_TO = 2;
 int32_t GraphicsPathCommand_CURVE_TO = 3;
 int32_t GraphicsPathCommand_WIDE_MOVE_TO = 4;
 int32_t GraphicsPathCommand_WIDE_LINE_TO = 5;
+int32_t GraphicsPathCommand_CUBIC_CURVE_TO = 6;
 
 const As3Class GraphicsPathCommand_class = {
 	"GraphicsPathCommand", NULL, (void *(*)(void))GraphicsPathCommand_new,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "flash.display::GraphicsPathCommand",
 };
 
 GraphicsPathCommand *GraphicsPathCommand_new(void)

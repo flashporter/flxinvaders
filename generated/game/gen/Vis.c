@@ -4,25 +4,37 @@
 const char Vis_ImgBounds[] = "org/flixel/data/vis/bounds.png";
 static const GameVT Vis_gvt = {
 	.DisplayObject_contentRect = (void *)Sprite_contentRect,
-	.DisplayObject_contentBox = (void *)DisplayObject_contentBox,
+	.DisplayObject_contentBox = (void *)Sprite_contentBox,
+	.DisplayObject_solidRect = (void *)Sprite_solidRect,
 	.DisplayObject_renderContent = (void *)Sprite_renderContent,
 	.DisplayObject_sigOf = (void *)Sprite_sigOf,
+	.DisplayObject_dropPictures = (void *)DisplayObject_dropPictures,
 	.EventDispatcher_addEventListener = (void *)DisplayObject_addEventListener,
 	.EventDispatcher_removeEventListener = (void *)DisplayObject_removeEventListener,
+	.DisplayObject_renderLayered = (void *)DisplayObjectContainer_renderLayered,
 	.EventDispatcher_eventParent = (void *)DisplayObject_eventParent,
 	.DisplayObject_addBounds = (void *)DisplayObjectContainer_addBounds,
+	.DisplayObject_addPoints = (void *)DisplayObjectContainer_addPoints,
 	.DisplayObject_get_width = (void *)DisplayObject_get_width,
 	.DisplayObject_set_width = (void *)DisplayObject_set_width,
 	.DisplayObject_get_height = (void *)DisplayObject_get_height,
 	.DisplayObject_set_height = (void *)DisplayObject_set_height,
 	.DisplayObject_contentHitTest = (void *)Sprite_contentHitTest,
 	.DisplayObject_hitTestLocal = (void *)DisplayObjectContainer_hitTestLocal,
-	.DisplayObject_hitTestPoint = (void *)DisplayObjectContainer_hitTestPoint,
+	.DisplayObject_hitTestPoint = (void *)DisplayObject_hitTestPoint,
+	.DisplayObject_underChildren = (void *)DisplayObjectContainer_underChildren,
+	.DisplayObject_mouseHitTest = (void *)DisplayObject_mouseHitTest,
+	.DisplayObject_staticText = (void *)DisplayObject_staticText,
 	.DisplayObject_renderTree = (void *)DisplayObjectContainer_renderTree,
 	.DisplayObject_contentCacheKey = (void *)Sprite_contentCacheKey,
 	.DisplayObject_pixelContent = (void *)Sprite_pixelContent,
 	.DisplayObject_contentRecordable = (void *)Sprite_contentRecordable,
+	.DisplayObject_contentDrawn = (void *)Sprite_contentDrawn,
+	.DisplayObject_contentPolygons = (void *)Sprite_contentPolygons,
 	.DisplayObject_drawContent = (void *)Sprite_drawContent,
+	.DisplayObject_filterReach = (void *)DisplayObjectContainer_filterReach,
+	.InteractiveObject_tabByItself = (void *)Sprite_tabByItself,
+	.EventDispatcher_dispatchEvent = (void *)EventDispatcher_dispatchEvent,
 	.EventDispatcher_holdsMethodsWeakly = (void *)EventDispatcher_holdsMethodsWeakly,
 	.IEventDispatcher_addEventListener = (void *)DisplayObject_addEventListener,
 	.IEventDispatcher_removeEventListener = (void *)DisplayObject_removeEventListener,
@@ -39,28 +51,37 @@ static const As3GcRef Vis_gcRefs[] = {
 	{(uint16_t)offsetof(Vis, _parent), 0},
 	{(uint16_t)offsetof(Vis, loadedBy), 0},
 	{(uint16_t)offsetof(Vis, blendMode), 0},
-	{(uint16_t)offsetof(Vis, filters), 0},
+	{(uint16_t)offsetof(Vis, ownFilters), 0},
 	{(uint16_t)offsetof(Vis, scrollRect), 0},
 	{(uint16_t)offsetof(Vis, opaqueBackground), 1},
 	{(uint16_t)offsetof(Vis, accessibilityProperties), 1},
 	{(uint16_t)offsetof(Vis, scale9Grid), 0},
 	{(uint16_t)offsetof(Vis, _clipBd), 0},
 	{(uint16_t)offsetof(Vis, _filterBd), 0},
+	{(uint16_t)offsetof(Vis, _filterSrcBd), 0},
+	{(uint16_t)offsetof(Vis, _filterLocBd), 0},
 	{(uint16_t)offsetof(Vis, _cacheBd), 0},
 	{(uint16_t)offsetof(Vis, _ct), 0},
+	{(uint16_t)offsetof(Vis, _hitBox), 0},
+	{(uint16_t)offsetof(Vis, holder), 0},
 	{(uint16_t)offsetof(Vis, focusRect), 1},
 	{(uint16_t)offsetof(Vis, contextMenu), 1},
+	{(uint16_t)offsetof(Vis, accessibilityImplementation), 0},
 	{(uint16_t)offsetof(Vis, _children), 0},
+	{(uint16_t)offsetof(Vis, _outline), 0},
+	{(uint16_t)offsetof(Vis, _still), 0},
 	{(uint16_t)offsetof(Vis, hitArea), 0},
-	{(uint16_t)offsetof(Vis, soundTransform), 1},
+	{(uint16_t)offsetof(Vis, _soundTransform), 0},
 	{(uint16_t)offsetof(Vis, _graphics), 0},
+	{(uint16_t)offsetof(Vis, _dropTarget), 0},
 	{(uint16_t)offsetof(Vis, _bounds), 0},
 };
 const As3Class Vis_class = {
 	"Vis", &Sprite_class, (void *(*)(void))Vis_new,
 	.gvt = &Vis_gvt,
 	.gcRefs = Vis_gcRefs,
-	.gcRefCount = 24,
+	.gcRefCount = 32,
+	.qualified = "org.flixel.system.debug::Vis",
 };
 
 Vis *Vis_new(void)
@@ -217,16 +238,16 @@ void Vis_updateGUI(Vis *self)
 {
 	AS3_SELF(self);
 	if (FlxG_visualDebug) {
-		if (self->_overBounds && ((AS3_NN(Bitmap *, self->_bounds)->alpha != 1.0))) {
-			AS3_NN(Bitmap *, self->_bounds)->alpha = 1.0;
-		} else if (!self->_overBounds && ((AS3_NN(Bitmap *, self->_bounds)->alpha != 0.9))) {
-			AS3_NN(Bitmap *, self->_bounds)->alpha = 0.9;
+		if (self->_overBounds && ((DisplayObject_get_alpha((DisplayObject *)self->_bounds) != 1.0))) {
+			DisplayObject_set_alpha((DisplayObject *)self->_bounds, 1.0);
+		} else if (!self->_overBounds && ((DisplayObject_get_alpha((DisplayObject *)self->_bounds) != 0.9))) {
+			DisplayObject_set_alpha((DisplayObject *)self->_bounds, 0.9);
 		}
 	} else {
-		if (self->_overBounds && ((AS3_NN(Bitmap *, self->_bounds)->alpha != 0.6))) {
-			AS3_NN(Bitmap *, self->_bounds)->alpha = 0.6;
-		} else if (!self->_overBounds && ((AS3_NN(Bitmap *, self->_bounds)->alpha != 0.5))) {
-			AS3_NN(Bitmap *, self->_bounds)->alpha = 0.5;
+		if (self->_overBounds && ((DisplayObject_get_alpha((DisplayObject *)self->_bounds) != 0.6))) {
+			DisplayObject_set_alpha((DisplayObject *)self->_bounds, 0.6);
+		} else if (!self->_overBounds && ((DisplayObject_get_alpha((DisplayObject *)self->_bounds) != 0.5))) {
+			DisplayObject_set_alpha((DisplayObject *)self->_bounds, 0.5);
 		}
 	}
 }

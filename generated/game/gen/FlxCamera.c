@@ -43,6 +43,7 @@ const As3Class FlxCamera_class = {
 	.gvt = &FlxCamera_gvt,
 	.gcRefs = FlxCamera_gcRefs,
 	.gcRefCount = 17,
+	.qualified = "org.flixel::FlxCamera",
 };
 
 FlxCamera *FlxCamera_new(int32_t X, int32_t Y, int32_t Width, int32_t Height, Number Zoom)
@@ -95,15 +96,15 @@ void FlxCamera_ctor(FlxCamera *self, int32_t X, int32_t Y, int32_t Width, int32_
 	self->bgColor = FlxG_get_bgColor();
 	self->_color = AS3_UINT(0xffffff);
 	AS3_STORE_FIELD(Bitmap *, self, self->_flashBitmap, Bitmap_new(self->buffer, "auto", false));
-	AS3_NN(Bitmap *, self->_flashBitmap)->x = ((-(Number)self->width) * 0.5);
-	AS3_NN(Bitmap *, self->_flashBitmap)->y = ((-(Number)self->height) * 0.5);
+	as3_shown_num(&AS3_NN(Bitmap *, self->_flashBitmap)->x, offsetof(Bitmap, x), ((-(Number)self->width) * 0.5));
+	as3_shown_num(&AS3_NN(Bitmap *, self->_flashBitmap)->y, offsetof(Bitmap, y), ((-(Number)self->height) * 0.5));
 	AS3_STORE_FIELD(Sprite *, self, self->_flashSprite, Sprite_new());
 	FlxCamera_set_zoom((FlxCamera *)self, Zoom);
 	/* sets the scale of flash sprite, which in turn loads flashoffset values */
 	self->_flashOffsetX = ((self->width * 0.5) * FlxCamera_get_zoom(self));
 	self->_flashOffsetY = ((self->height * 0.5) * FlxCamera_get_zoom(self));
-	AS3_NN(Sprite *, self->_flashSprite)->x = (self->x + self->_flashOffsetX);
-	AS3_NN(Sprite *, self->_flashSprite)->y = (self->y + self->_flashOffsetY);
+	as3_shown_num(&AS3_NN(Sprite *, self->_flashSprite)->x, offsetof(Sprite, x), (self->x + self->_flashOffsetX));
+	as3_shown_num(&AS3_NN(Sprite *, self->_flashSprite)->y, offsetof(Sprite, y), (self->y + self->_flashOffsetY));
 	DisplayObjectContainer_addChild((DisplayObjectContainer *)self->_flashSprite, (DisplayObject *)self->_flashBitmap);
 	AS3_STORE_FIELD(Rectangle *, self, self->_flashRect, Rectangle_alloc(0, 0, (Number)(self->width), (Number)(self->height)));
 	AS3_STORE_FIELD(Point *, self, self->_flashPoint, Point_alloc(0, 0));
@@ -278,12 +279,12 @@ void FlxCamera_follow(FlxCamera *self, FlxObject *Target, uint32_t Style)
  *
  * @param	Point		Where you want the camera to focus.
  */
-void FlxCamera_focusOn(FlxCamera *self, FlxPoint *Point)
+void FlxCamera_focusOn(FlxCamera *self, FlxPoint *Point_)
 {
 	AS3_SELF(self);
-	AS3_NN(FlxPoint *, Point)->x += (((AS3_NN(FlxPoint *, Point)->x > 0)) ? 0.0000001 : (-0.0000001));
-	AS3_NN(FlxPoint *, Point)->y += (((AS3_NN(FlxPoint *, Point)->y > 0)) ? 0.0000001 : (-0.0000001));
-	FlxPoint_make((FlxPoint *)self->scroll, (AS3_NN(FlxPoint *, Point)->x - (self->width * 0.5)), (AS3_NN(FlxPoint *, Point)->y - (self->height * 0.5)));
+	AS3_NN(FlxPoint *, Point_)->x += (((AS3_NN(FlxPoint *, Point_)->x > 0)) ? 0.0000001 : (-0.0000001));
+	AS3_NN(FlxPoint *, Point_)->y += (((AS3_NN(FlxPoint *, Point_)->y > 0)) ? 0.0000001 : (-0.0000001));
+	FlxPoint_make((FlxPoint *)self->scroll, (AS3_NN(FlxPoint *, Point_)->x - (self->width * 0.5)), (AS3_NN(FlxPoint *, Point_)->y - (self->height * 0.5)));
 }
 
 /**
@@ -385,8 +386,8 @@ void FlxCamera_stopFX(FlxCamera *self)
 	self->_fxFlashAlpha = 0.0;
 	self->_fxFadeAlpha = 0.0;
 	self->_fxShakeDuration = 0;
-	AS3_NN(Sprite *, self->_flashSprite)->x = (self->x + (self->width * 0.5));
-	AS3_NN(Sprite *, self->_flashSprite)->y = (self->y + (self->height * 0.5));
+	as3_shown_num(&AS3_NN(Sprite *, self->_flashSprite)->x, offsetof(Sprite, x), (self->x + (self->width * 0.5)));
+	as3_shown_num(&AS3_NN(Sprite *, self->_flashSprite)->y, offsetof(Sprite, y), (self->y + (self->height * 0.5)));
 }
 
 /**
@@ -396,26 +397,26 @@ void FlxCamera_stopFX(FlxCamera *self)
  *
  * @return	A reference to this <code>FlxCamera</code> object.
  */
-FlxCamera *FlxCamera_copyFrom(FlxCamera *self, FlxCamera *Camera)
+FlxCamera *FlxCamera_copyFrom(FlxCamera *self, FlxCamera *Camera_)
 {
 	AS3_SELF(self);
-	if (AS3_NN(FlxCamera *, Camera)->bounds == NULL) {
+	if (AS3_NN(FlxCamera *, Camera_)->bounds == NULL) {
 		AS3_STORE_FIELD(FlxRect *, self, self->bounds, NULL);
 	} else {
 		if (self->bounds == NULL) {
 			AS3_STORE_FIELD(FlxRect *, self, self->bounds, FlxRect_new(0, 0, 0, 0));
 		}
-		FlxRect_copyFrom((FlxRect *)self->bounds, AS3_NN(FlxCamera *, Camera)->bounds);
+		FlxRect_copyFrom((FlxRect *)self->bounds, AS3_NN(FlxCamera *, Camera_)->bounds);
 	}
-	AS3_STORE_FIELD(FlxObject *, self, self->target, AS3_NN(FlxCamera *, Camera)->target);
+	AS3_STORE_FIELD(FlxObject *, self, self->target, AS3_NN(FlxCamera *, Camera_)->target);
 	if (self->target != NULL) {
-		if (AS3_NN(FlxCamera *, Camera)->deadzone == NULL) {
+		if (AS3_NN(FlxCamera *, Camera_)->deadzone == NULL) {
 			AS3_STORE_FIELD(FlxRect *, self, self->deadzone, NULL);
 		} else {
 			if (self->deadzone == NULL) {
 				AS3_STORE_FIELD(FlxRect *, self, self->deadzone, FlxRect_new(0, 0, 0, 0));
 			}
-			FlxRect_copyFrom((FlxRect *)self->deadzone, AS3_NN(FlxCamera *, Camera)->deadzone);
+			FlxRect_copyFrom((FlxRect *)self->deadzone, AS3_NN(FlxCamera *, Camera_)->deadzone);
 		}
 	}
 	return self;
@@ -452,7 +453,7 @@ void FlxCamera_set_zoom(FlxCamera *self, Number Zoom)
 Number FlxCamera_get_alpha(FlxCamera *self)
 {
 	AS3_SELF(self);
-	return AS3_NN(Bitmap *, self->_flashBitmap)->alpha;
+	return DisplayObject_get_alpha((DisplayObject *)self->_flashBitmap);
 	return NAN;
 }
 
@@ -462,7 +463,7 @@ Number FlxCamera_get_alpha(FlxCamera *self)
 void FlxCamera_set_alpha(FlxCamera *self, Number Alpha)
 {
 	AS3_SELF(self);
-	AS3_NN(Bitmap *, self->_flashBitmap)->alpha = Alpha;
+	DisplayObject_set_alpha((DisplayObject *)self->_flashBitmap, Alpha);
 }
 
 /**
@@ -549,8 +550,8 @@ FlxPoint *FlxCamera_getScale(FlxCamera *self)
 void FlxCamera_setScale(FlxCamera *self, Number X, Number Y)
 {
 	AS3_SELF(self);
-	AS3_NN(Sprite *, self->_flashSprite)->scaleX = X;
-	AS3_NN(Sprite *, self->_flashSprite)->scaleY = Y;
+	as3_shown_num(&AS3_NN(Sprite *, self->_flashSprite)->scaleX, offsetof(Sprite, scaleX), X);
+	as3_shown_num(&AS3_NN(Sprite *, self->_flashSprite)->scaleY, offsetof(Sprite, scaleY), Y);
 }
 
 /**
@@ -602,8 +603,8 @@ void FlxCamera_drawFX(FlxCamera *self)
 		FlxCamera_fill((FlxCamera *)self, (uint32_t)(((int64_t)(((int32_t)((uint32_t)(int32_t)(AS3_UINT((((((alphaComponent <= 0)) ? 0xff : alphaComponent)) * self->_fxFadeAlpha))) << (24 & 31)))) + (((int32_t)(self->_fxFadeColor) & 0x00ffffff)))), true);
 	}
 	if (((AS3_NN(FlxPoint *, self->_fxShakeOffset)->x != 0)) || ((AS3_NN(FlxPoint *, self->_fxShakeOffset)->y != 0))) {
-		AS3_NN(Sprite *, self->_flashSprite)->x = ((self->x + self->_flashOffsetX) + AS3_NN(FlxPoint *, self->_fxShakeOffset)->x);
-		AS3_NN(Sprite *, self->_flashSprite)->y = ((self->y + self->_flashOffsetY) + AS3_NN(FlxPoint *, self->_fxShakeOffset)->y);
+		as3_shown_num(&AS3_NN(Sprite *, self->_flashSprite)->x, offsetof(Sprite, x), ((self->x + self->_flashOffsetX) + AS3_NN(FlxPoint *, self->_fxShakeOffset)->x));
+		as3_shown_num(&AS3_NN(Sprite *, self->_flashSprite)->y, offsetof(Sprite, y), ((self->y + self->_flashOffsetY) + AS3_NN(FlxPoint *, self->_fxShakeOffset)->y));
 	}
 }
 

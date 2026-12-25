@@ -9,6 +9,7 @@ const As3Class FlxAnim_class = {
 	"FlxAnim", NULL, NULL,
 	.gcRefs = FlxAnim_gcRefs,
 	.gcRefCount = 2,
+	.qualified = "org.flixel.system::FlxAnim",
 };
 
 FlxAnim *FlxAnim_new(const char *Name, As3List *Frames, Number FrameRate, bool Looped)

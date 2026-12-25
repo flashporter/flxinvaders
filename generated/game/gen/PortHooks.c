@@ -15,6 +15,11 @@ bool PortHooks_layer(void *object, float *depth)
 	return true; /* (asked only when the game's port/ has its own: port_hooks.h) */
 }
 
+void PortHooks_drawOver(BitmapData *stage)
+{
+	(void)stage;
+}
+
 Any PortHooks_state(void)
 {
 	/* by the translated C names (port.py port_state_c): no lookup by name, it is asked for each sprite */

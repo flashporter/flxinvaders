@@ -8,6 +8,7 @@ const As3Class AntiAliasType_class = {
 	"AntiAliasType", NULL, (void *(*)(void))AntiAliasType_new,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "flash.text::AntiAliasType",
 };
 
 AntiAliasType *AntiAliasType_new(void)

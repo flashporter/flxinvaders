@@ -10,6 +10,7 @@ const As3Class FlxReplay_class = {
 	"FlxReplay", NULL, (void *(*)(void))FlxReplay_new,
 	.gcRefs = FlxReplay_gcRefs,
 	.gcRefCount = 1,
+	.qualified = "org.flixel.system::FlxReplay",
 };
 
 FlxReplay *FlxReplay_new(void)
@@ -89,7 +90,7 @@ void FlxReplay_load(FlxReplay *self, const char *FileContents)
 	AS3_SELF(self);
 	FlxReplay_init((FlxReplay *)self);
 	lines = as3_str_split(AS3_NN(const char *, FileContents), "\n", 0x7fffffff);
-	self->seed = any_to_num(List_get(lines, 0));
+	self->seed = List_getNum(lines, 0);
 	i = 1;
 	l = List_length(AS3_NN(As3List *, lines));
 	while (i < l) {

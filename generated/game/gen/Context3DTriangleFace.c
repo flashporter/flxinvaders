@@ -10,6 +10,7 @@ const As3Class Context3DTriangleFace_class = {
 	"Context3DTriangleFace", NULL, (void *(*)(void))Context3DTriangleFace_new,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "flash.display3D::Context3DTriangleFace",
 };
 
 Context3DTriangleFace *Context3DTriangleFace_new(void)

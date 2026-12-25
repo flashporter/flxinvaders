@@ -19,6 +19,7 @@ const As3Class DebugPathDisplay_class = {
 	.gvt = &DebugPathDisplay_gvt,
 	.gcRefs = DebugPathDisplay_gcRefs,
 	.gcRefCount = 2,
+	.qualified = "org.flixel.plugin::DebugPathDisplay",
 };
 
 DebugPathDisplay *DebugPathDisplay_new(void)
@@ -82,21 +83,21 @@ void DebugPathDisplay_draw(DebugPathDisplay *self)
  *
  * @param	Camera	Which <code>FlxCamera</code> object to draw the debug data to.
  */
-void DebugPathDisplay_drawDebug(DebugPathDisplay *self, FlxCamera *Camera)
+void DebugPathDisplay_drawDebug(DebugPathDisplay *self, FlxCamera *Camera_)
 {
 	int32_t i = 0;
 	FlxPath *path = NULL;
 	As3List *_t1;
 	int32_t _t2;
 	AS3_SELF(self);
-	if (Camera == NULL) {
-		Camera = FlxG_camera;
+	if (Camera_ == NULL) {
+		Camera_ = FlxG_camera;
 	}
 	i = (int32_t)(uint32_t)(((int64_t)(List_length(AS3_NN(As3List *, self->_paths))) - 1));
 	while (i >= 0) {
 		path = AS3_AS(any_to_inst((_t1 = self->_paths, _t2 = i--, List_get(_t1, _t2))), FlxPath);
 		if (((path != NULL)) && !(AS3_NN(FlxPath *, path)->ignoreDrawDebug)) {
-			FlxPath_drawDebug((FlxPath *)path, Camera);
+			FlxPath_drawDebug((FlxPath *)path, Camera_);
 		}
 	}
 }

@@ -5,6 +5,7 @@ const As3Class FlxU_class = {
 	"FlxU", NULL, (void *(*)(void))FlxU_new,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "org.flixel::FlxU",
 };
 
 FlxU *FlxU_new(void)
@@ -350,7 +351,7 @@ As3List *FlxU_getRGBA(uint32_t Color, As3List *Results)
 	List_set(Results, 0, any_num(((AS3_SAR((int32_t)(Color), 16)) & 0xFF)));
 	List_set(Results, 1, any_num(((AS3_SAR((int32_t)(Color), 8)) & 0xFF)));
 	List_set(Results, 2, any_num(((int32_t)(Color) & 0xFF)));
-	_t1 = Results, _t2 = ((Number)((AS3_SAR((int32_t)(Color), 24)) & 0xFF) / 255), List_set(_t1, 3, any_num(_t2));
+	_t1 = Results, _t2 = ((Number)((AS3_SAR((int32_t)(Color), 24)) & 0xFF) / 255), List_setNum(_t1, 3, _t2);
 	return Results;
 	return NULL;
 }
@@ -387,7 +388,7 @@ As3List *FlxU_getHSB(uint32_t Color, As3List *Results)
 	m = (((red > green)) ? green : red);
 	dmin = (((m > blue)) ? blue : m);
 	range = (dmax - dmin);
-	List_set(Results, 2, any_num(dmax));
+	List_setNum(Results, 2, dmax);
 	List_set(Results, 1, any_num(0));
 	List_set(Results, 0, any_num(0));
 	if (dmax != 0) {
@@ -401,12 +402,12 @@ As3List *FlxU_getHSB(uint32_t Color, As3List *Results)
 		} else if (blue == dmax) {
 			List_set(Results, 0, any_num((4 + ((Number)((red - green)) / range))));
 		}
-		List_set(Results, 0, any_num((any_to_num(List_get(Results, 0)) * 60)));
-		if (any_to_num(List_get(Results, 0)) < 0) {
+		List_set(Results, 0, any_num((List_getNum(Results, 0) * 60)));
+		if (List_getNum(Results, 0) < 0) {
 			List_set(Results, 0, any_add(List_get(Results, 0), any_num(360)));
 		}
 	}
-	_t1 = Results, _t2 = ((Number)((AS3_SAR((int32_t)(Color), 24)) & 0xFF) / 255), List_set(_t1, 3, any_num(_t2));
+	_t1 = Results, _t2 = ((Number)((AS3_SAR((int32_t)(Color), 24)) & 0xFF) / 255), List_setNum(_t1, 3, _t2);
 	return Results;
 	return NULL;
 }
@@ -540,7 +541,7 @@ const char *FlxU_formatMoney(Number Amount, bool ShowDecimal, bool EnglishStyle)
 const char *FlxU_getClassName(Any Obj, bool Simple)
 {
 	const char *string = NULL;
-	string = any_className(Obj);
+	string = any_qualifiedClassName(Obj);
 	string = as3_str_replace(AS3_NN(const char *, string), any_str("::"), any_str("."));
 	if (Simple) {
 		string = as3_str_substr(AS3_NN(const char *, string), (Number)(((int64_t)(as3_str_lastIndexOf(AS3_NN(const char *, string), ".", 0x7fffffff)) + 1)), 0x7fffffff);
@@ -559,7 +560,7 @@ const char *FlxU_getClassName(Any Obj, bool Simple)
  */
 bool FlxU_compareClassNames(Any Object1, Any Object2)
 {
-	return as3_streq(any_className(Object1), any_className(Object2));
+	return as3_streq(any_qualifiedClassName(Object1), any_qualifiedClassName(Object2));
 	return false;
 }
 
@@ -627,7 +628,7 @@ Number FlxU_computeVelocity(Number Velocity, Number Acceleration, Number Drag, N
  *
  * @return	A <code>FlxPoint</code> containing the coordinates of the rotated point.
  */
-FlxPoint *FlxU_rotatePoint(Number X, Number Y, Number PivotX, Number PivotY, Number Angle, FlxPoint *Point)
+FlxPoint *FlxU_rotatePoint(Number X, Number Y, Number PivotX, Number PivotY, Number Angle, FlxPoint *Point_)
 {
 	Number sin_ = NAN;
 	Number cos_ = NAN;
@@ -680,12 +681,12 @@ FlxPoint *FlxU_rotatePoint(Number X, Number Y, Number PivotX, Number PivotY, Num
 	dx = (X - PivotX);
 	dy = (PivotY + Y);
 	/* Y axis is inverted in flash, normally this would be a subtract operation */
-	if (Point == NULL) {
-		Point = FlxPoint_new(0, 0);
+	if (Point_ == NULL) {
+		Point_ = FlxPoint_new(0, 0);
 	}
-	AS3_NN(FlxPoint *, Point)->x = ((PivotX + (cos_ * dx)) - (sin_ * dy));
-	AS3_NN(FlxPoint *, Point)->y = ((PivotY - (sin_ * dx)) - (cos_ * dy));
-	return Point;
+	AS3_NN(FlxPoint *, Point_)->x = ((PivotX + (cos_ * dx)) - (sin_ * dy));
+	AS3_NN(FlxPoint *, Point_)->y = ((PivotY - (sin_ * dx)) - (cos_ * dy));
+	return Point_;
 	return NULL;
 }
 

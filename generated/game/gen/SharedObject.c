@@ -10,6 +10,7 @@ static const GameVT SharedObject_gvt = {
 	.EventDispatcher_addEventListener = (void *)EventDispatcher_addEventListener,
 	.EventDispatcher_removeEventListener = (void *)EventDispatcher_removeEventListener,
 	.EventDispatcher_eventParent = (void *)EventDispatcher_eventParent,
+	.EventDispatcher_dispatchEvent = (void *)EventDispatcher_dispatchEvent,
 	.EventDispatcher_holdsMethodsWeakly = (void *)EventDispatcher_holdsMethodsWeakly,
 	.IEventDispatcher_addEventListener = (void *)EventDispatcher_addEventListener,
 	.IEventDispatcher_removeEventListener = (void *)EventDispatcher_removeEventListener,
@@ -29,6 +30,7 @@ const As3Class SharedObject_class = {
 	.gvt = &SharedObject_gvt,
 	.gcRefs = SharedObject_gcRefs,
 	.gcRefCount = 5,
+	.qualified = "flash.net::SharedObject",
 };
 
 SharedObject *SharedObject_new(void)
@@ -124,6 +126,7 @@ SharedObject *SharedObject_getLocal(const char *name, const char *localPath, boo
 	const char *cased = NULL;
 	const char *old = NULL;
 	Any parsed = ANY_UNDEF;
+	SharedObject *_t1;
 	key = SharedObject_fileName(name, localPath);
 	if (!any_is_null(dyn_index_in(&SharedObject_class, SharedObject__open, any_str(key)))) {
 		return AS3_ANY_TO(SharedObject *, dyn_index_in(&SharedObject_class, SharedObject__open, any_str(key)), &SharedObject_class);
@@ -147,11 +150,12 @@ SharedObject *SharedObject_getLocal(const char *name, const char *localPath, boo
 		/* ("/" in it: the old file name had '_') */
 	}
 	if (text != NULL) {
-		parsed = SharedObject_decode(text, LIST(any_num(0)));
+		parsed = SharedObject_decode(text, LIST_NUMS(0));
 		if (!any_is_null(parsed) && as3_streq(any_typeof(parsed), "object")) {
 			AS3_STORE_WB_ANY(AS3_NN(SharedObject *, so)->data, parsed);
 		}
 	}
+	_t1 = so, AS3_NN(SharedObject *, _t1)->_written = NativeFile_dataHash(AS3_NN(SharedObject *, so)->data);
 	dyn_index_set_in(&SharedObject_class, SharedObject__open, any_str(key), any_obj(so));
 	return so;
 	return NULL;
@@ -163,12 +167,37 @@ SharedObject *SharedObject_getRemote(const char *name, const char *remotePath, A
 	return NULL;
 }
 
+/* The player calls this every few seconds (platform/flash/flash_port.c). ADAPTATION: Flash writes the saves that */
+/* changed when the program ends; a console program is switched off. Only those the game never writes */
+/* itself: Lume's "Save" sets data and leaves the rest to Flash (2026-12-22, T_SaveKept) */
+void SharedObject_keep(void)
+{
+	SharedObject *so = NULL;
+	uint32_t now = 0;
+	uint32_t _i1;
+	As3List *_l1;
+	const char *_t2;
+	for (_l1 = any_values(SharedObject__open), _i1 = 0; _l1 != NULL && _i1 < _l1->length; _i1++) {
+		if (!list_has_item(_l1, _i1))
+			continue;
+		so = AS3_ITEM_TO(SharedObject *, List_get(_l1, _i1), List_getObj(_l1, _i1), &SharedObject_class);
+		if (AS3_NN(SharedObject *, so)->_own) {
+			continue;
+		}
+		now = NativeFile_dataHash(AS3_NN(SharedObject *, so)->data);
+		if ((now != AS3_NN(SharedObject *, so)->_written) && (_t2 = AS3_NN(SharedObject *, so)->_name, NativeFile_writeData(_t2, SharedObject_encode(AS3_NN(SharedObject *, so)->data)))) {
+			AS3_NN(SharedObject *, so)->_written = now;
+		}
+	}
+}
+
 const char *SharedObject_flush(SharedObject *self, int32_t minDiskSpace)
 {
 	const char *_t1;
 	AS3_SELF(self);
 	/* a write that failed (SD card full or read-only, no data folder) is Flash's Error #2130, */
 	/* not "flushed" (2026-11-22: the result of the write was not looked at) */
+	self->_own = true;
 	if (self->_name == NULL) {
 		/* `new SharedObject()`, not getLocal: it has no file (audit NK8) */
 		return SharedObjectFlushStatus_FLUSHED;
@@ -197,6 +226,7 @@ void SharedObject_close(SharedObject *self)
 {
 	const char *_t1;
 	AS3_SELF(self);
+	self->_own = true;
 	if (self->_name != NULL) {
 		_t1 = self->_name, NativeFile_writeData(_t1, SharedObject_encode(self->data));
 	}
@@ -233,7 +263,8 @@ uint32_t SharedObject_get_size(SharedObject *self)
 /* ---- a text form of the values ----------------------------------------------------------- */
 const char *SharedObject_encode(Any v)
 {
-	return SharedObject_encodeValue(v, List_new());
+	Any _t1;
+	return (_t1 = NativeFile_savedForm(v), SharedObject_encodeValue(_t1, List_new()));
 	return NULL;
 }
 
@@ -250,8 +281,12 @@ const char *SharedObject_encodeValue(Any volatile v, As3List *volatile stack)
 	const char *volatile alias = NULL;
 	uint32_t _i2;
 	As3List *_l2;
+	Any _o2;
+	uint32_t _d2;
 	uint32_t _i3;
 	As3List *_l3;
+	Any _o3;
+	uint32_t _d3;
 	if (any_strict_eq(v, ANY_UNDEF)) {
 		return "u";
 	}
@@ -310,7 +345,10 @@ const char *SharedObject_encodeValue(Any volatile v, As3List *volatile stack)
 				return _ret; }
 			}
 			keys = (As3List *)as3_as(any_to_inst(NativeReflect_publicVars(v)), &As3List_class);
-			for (_l2 = any_keys(v), _i2 = 0; _l2 != NULL && _i2 < _l2->length; _i2++) {
+			for (_o2 = v, _d2 = as3_dictDeletes, _l2 = any_keys(_o2), _i2 = 0; _l2 != NULL && _i2 < _l2->length; _i2++) {
+				if (any_key_gone(_o2, _l2, _i2, _d2)) {
+					continue;
+				}
 				k = any_coerce_str(List_get(_l2, _i2));
 				if (List_indexOf(AS3_NN(As3List *, keys), any_str(k)) < 0) {
 					List_push(AS3_NN(As3List *, keys), any_str(k));
@@ -318,12 +356,15 @@ const char *SharedObject_encodeValue(Any volatile v, As3List *volatile stack)
 			}
 			out = "";
 			own = NULL;
-			for (_l3 = any_keys(SharedObject_aliases), _i3 = 0; _l3 != NULL && _i3 < _l3->length; _i3++) {
+			for (_o3 = SharedObject_aliases, _d3 = as3_dictDeletes, _l3 = any_keys(_o3), _i3 = 0; _l3 != NULL && _i3 < _l3->length; _i3++) {
+				if (any_key_gone(_o3, _l3, _i3, _d3)) {
+					continue;
+				}
 				alias = any_coerce_str(List_get(_l3, _i3));
 				if (own == NULL) {
-					own = any_className(v);
+					own = any_qualifiedClassName(v);
 				}
-				if (as3_streq(any_className(dyn_index_in(&SharedObject_class, SharedObject_aliases, any_str(alias))), own)) {
+				if (as3_streq(any_qualifiedClassName(dyn_index_in(&SharedObject_class, SharedObject_aliases, any_str(alias))), own)) {
 					out = AS3_CAT("c", SharedObject_encodeValue(any_str(alias), stack));
 					break;
 				}
@@ -375,6 +416,8 @@ Any SharedObject_decode(const char *s, As3List *at)
 	Any _t2;
 	uint32_t _i3;
 	As3List *_l3;
+	Any _o3;
+	uint32_t _d3;
 	Number _t4;
 	As3List *_t5;
 	int32_t _t6;
@@ -382,10 +425,10 @@ Any SharedObject_decode(const char *s, As3List *at)
 	Any _t8;
 	const char *_t9;
 	Any _t10;
-	if (((s == NULL) || (any_to_num(List_get(at, 0)) < 0)) || (any_to_num(List_get(at, 0)) >= as3_strlen(AS3_NN(const char *, s)))) {
+	if (((s == NULL) || (List_getNum(at, 0) < 0)) || (List_getNum(at, 0) >= as3_strlen(AS3_NN(const char *, s)))) {
 		return ANY_UNDEF;
 	}
-	c = as3_str_charAt(AS3_NN(const char *, s), (_t1 = any_to_num(List_get(at, 0)), List_set(at, 0, any_num(((+(any_to_num(List_get(at, 0)))) + 1))), _t1));
+	c = as3_str_charAt(AS3_NN(const char *, s), (_t1 = List_getNum(at, 0), List_set(at, 0, any_num(((+(List_getNum(at, 0))) + 1))), _t1));
 	if (as3_streq(c, "c")) {
 		/* an object of a class with an alias: a new object of the class the program gave that alias, */
 		/* its values set by name (as Flash: the constructor without arguments, then the fields). An */
@@ -397,7 +440,10 @@ Any SharedObject_decode(const char *s, As3List *at)
 			return values;
 		}
 		made = as3_newv(cls, 0, NULL);
-		for (_l3 = any_keys(values), _i3 = 0; _l3 != NULL && _i3 < _l3->length; _i3++) {
+		for (_o3 = values, _d3 = as3_dictDeletes, _l3 = any_keys(_o3), _i3 = 0; _l3 != NULL && _i3 < _l3->length; _i3++) {
+			if (any_key_gone(_o3, _l3, _i3, _d3)) {
+				continue;
+			}
 			field = any_coerce_str(List_get(_l3, _i3));
 			dyn_index_set_in(&SharedObject_class, made, any_str(field), dyn_index_in(&SharedObject_class, values, any_str(field)));
 		}
@@ -416,28 +462,28 @@ Any SharedObject_decode(const char *s, As3List *at)
 		return any_bool(false);
 	}
 	if (as3_streq(c, "d") || as3_streq(c, "D")) {
-		end = as3_str_indexOf(AS3_NN(const char *, s), ";", any_to_num(List_get(at, 0)));
+		end = as3_str_indexOf(AS3_NN(const char *, s), ";", List_getNum(at, 0));
 		if (end < 0) {
 			return ANY_UNDEF;
 		}
-		num = as3_str_num(as3_str_substring(AS3_NN(const char *, s), any_to_num(List_get(at, 0)), end));
-		List_set(at, 0, any_num(((int64_t)end + 1)));
-		return (as3_streq(c, "d") ? any_num(num) : any_obj(Date_new(any_num(num), NAN, 1, 0, 0, 0, 0)));
+		num = as3_str_num(as3_str_substring(AS3_NN(const char *, s), List_getNum(at, 0), end));
+		List_setNum(at, 0, (Number)(((int64_t)end + 1)));
+		return (as3_streq(c, "d") ? any_num(num) : any_obj(Date_new(any_num(num), ANY_UNDEF, 1, 0, 0, 0, 0)));
 	}
-	end = as3_str_indexOf(AS3_NN(const char *, s), ":", any_to_num(List_get(at, 0)));
+	end = as3_str_indexOf(AS3_NN(const char *, s), ":", List_getNum(at, 0));
 	if (end < 0) {
 		return ANY_UNDEF;
 	}
-	n = AS3_INT(as3_str_num(as3_str_substring(AS3_NN(const char *, s), any_to_num(List_get(at, 0)), end)));
-	List_set(at, 0, any_num(((int64_t)end + 1)));
-	if ((n < 0) || (n > (as3_strlen(AS3_NN(const char *, s)) - any_to_num(List_get(at, 0))))) {
+	n = AS3_INT(as3_str_num(as3_str_substring(AS3_NN(const char *, s), List_getNum(at, 0), end)));
+	List_setNum(at, 0, (Number)(((int64_t)end + 1)));
+	if ((n < 0) || (n > (as3_strlen(AS3_NN(const char *, s)) - List_getNum(at, 0)))) {
 		return ANY_UNDEF;
 	}
 	if (as3_streq(c, "b")) {
-		if (((Number)n * 2) > (as3_strlen(AS3_NN(const char *, s)) - any_to_num(List_get(at, 0)))) {
+		if (((Number)n * 2) > (as3_strlen(AS3_NN(const char *, s)) - List_getNum(at, 0))) {
 			return ANY_UNDEF;
 		}
-		whole = NativeFile_bytesOfHex(s, AS3_INT(any_to_num(List_get(at, 0))), n);
+		whole = NativeFile_bytesOfHex(s, AS3_INT(List_getNum(at, 0)), n);
 		/* all hex digits: at once in C */
 		if (!any_is_null(whole)) {
 			List_set(at, 0, any_add(List_get(at, 0), any_num(((Number)n * 2))));
@@ -452,15 +498,15 @@ Any SharedObject_decode(const char *s, As3List *at)
 		return any_obj(bytes);
 	}
 	if (as3_streq(c, "s") || as3_streq(c, "x")) {
-		str = as3_str_substr(AS3_NN(const char *, s), any_to_num(List_get(at, 0)), n);
+		str = as3_str_substr(AS3_NN(const char *, s), List_getNum(at, 0), n);
 		List_set(at, 0, any_add(List_get(at, 0), any_num(n)));
 		return (as3_streq(c, "s") ? any_str(str) : any_obj(Xml_parseStrict(str)));
 	}
 	if (as3_streq(c, "a")) {
 		a = List_new();
 		for (i = 0; i < n; i++) {
-			if ((any_to_num(List_get(at, 0)) < as3_strlen(AS3_NN(const char *, s))) && as3_streq(as3_str_charAt(AS3_NN(const char *, s), any_to_num(List_get(at, 0))), "h")) {
-				_t4 = any_to_num(List_get(at, 0)), List_set(at, 0, any_num(((+(any_to_num(List_get(at, 0)))) + 1))), _t4;
+			if ((List_getNum(at, 0) < as3_strlen(AS3_NN(const char *, s))) && as3_streq(as3_str_charAt(AS3_NN(const char *, s), List_getNum(at, 0)), "h")) {
+				_t4 = List_getNum(at, 0), List_set(at, 0, any_num(((+(List_getNum(at, 0))) + 1))), _t4;
 				/* a hole: no item */
 				continue;
 			}
@@ -485,6 +531,8 @@ void SharedObject_fields(SharedObject *self)
 	self->objectEncoding = 3;
 	self->client = ANY_NULL;
 	self->fps = 0;
+	self->_own = false;
+	self->_written = 0;
 }
 
 bool SharedObject_inited;

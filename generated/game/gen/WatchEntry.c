@@ -15,6 +15,7 @@ const As3Class WatchEntry_class = {
 	"WatchEntry", NULL, NULL,
 	.gcRefs = WatchEntry_gcRefs,
 	.gcRefCount = 8,
+	.qualified = "org.flixel.system.debug::WatchEntry",
 };
 
 WatchEntry *WatchEntry_new(Number Y, Number NameWidth, Number ValueWidth, Any Obj, const char *Field, const char *Custom)
@@ -46,12 +47,12 @@ void WatchEntry_ctor(WatchEntry *self, Number Y, Number NameWidth, Number ValueW
 	AS3_STORE_FIELD(TextFormat *, self, self->_whiteText, TextFormat_new("Courier", any_num(12), any_num(0xffffff), any_obj(NULL), any_obj(NULL), any_obj(NULL), NULL, NULL, NULL, any_obj(NULL), any_obj(NULL), any_obj(NULL), any_obj(NULL)));
 	AS3_STORE_FIELD(TextFormat *, self, self->_blackText, TextFormat_new("Courier", any_num(12), any_num(0), any_obj(NULL), any_obj(NULL), any_obj(NULL), NULL, NULL, NULL, any_obj(NULL), any_obj(NULL), any_obj(NULL), any_obj(NULL)));
 	AS3_STORE_FIELD(TextField *, self, self->nameDisplay, TextField_new());
-	AS3_NN(TextField *, self->nameDisplay)->y = Y;
+	as3_shown_num(&AS3_NN(TextField *, self->nameDisplay)->y, offsetof(TextField, y), Y);
 	TextField_set_multiline(self->nameDisplay, false);
 	AS3_NN(TextField *, self->nameDisplay)->selectable = true;
 	TextField_set_defaultTextFormat(self->nameDisplay, self->_whiteText);
 	AS3_STORE_FIELD(TextField *, self, self->valueDisplay, TextField_new());
-	AS3_NN(TextField *, self->valueDisplay)->y = Y;
+	as3_shown_num(&AS3_NN(TextField *, self->valueDisplay)->y, offsetof(TextField, y), Y);
 	V_DisplayObject_set_height(self->valueDisplay, 15);
 	TextField_set_multiline(self->valueDisplay, false);
 	AS3_NN(TextField *, self->valueDisplay)->selectable = true;
@@ -86,8 +87,8 @@ void WatchEntry_destroy(WatchEntry *self)
 void WatchEntry_setY(WatchEntry *self, Number Y)
 {
 	AS3_SELF(self);
-	AS3_NN(TextField *, self->nameDisplay)->y = Y;
-	AS3_NN(TextField *, self->valueDisplay)->y = Y;
+	as3_shown_num(&AS3_NN(TextField *, self->nameDisplay)->y, offsetof(TextField, y), Y);
+	as3_shown_num(&AS3_NN(TextField *, self->valueDisplay)->y, offsetof(TextField, y), Y);
 }
 
 /**

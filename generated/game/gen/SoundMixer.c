@@ -10,6 +10,7 @@ const As3Class SoundMixer_class = {
 	"SoundMixer", NULL, (void *(*)(void))SoundMixer_new,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "flash.media::SoundMixer",
 };
 
 SoundMixer *SoundMixer_new(void)
@@ -56,7 +57,7 @@ void SoundMixer_computeSpectrum(Any outputArray, bool FFTMode, int32_t stretchFa
 	int32_t i = 0;
 	/* The backend gives no PCM to the CPU (the 3DS's DSP decodes it), so no sound is mixed */
 	/* here: Flash then fills the array with zeros - 256 values per channel, 512 floats */
-	/* (2048 bytes). A real spectrum needs a software mixer (audit/plans/AUDIO_SPECTRUM_DESIGN.md). */
+	/* (2048 bytes). A real spectrum needs a software mixer (audit/plans/AUDIO_SPECTRUM.md). */
 	ba = (As3Bytes *)as3_as(any_to_inst(outputArray), &As3Bytes_class);
 	if (ba == NULL) {
 		return;

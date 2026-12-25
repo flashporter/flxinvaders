@@ -8,6 +8,7 @@ const As3Class SharedObjectFlushStatus_class = {
 	"SharedObjectFlushStatus", NULL, (void *(*)(void))SharedObjectFlushStatus_new,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "flash.net::SharedObjectFlushStatus",
 };
 
 SharedObjectFlushStatus *SharedObjectFlushStatus_new(void)

@@ -5,6 +5,7 @@ const char *SampleDataEvent_SAMPLE_DATA = "sampleData";
 
 static const GameVT SampleDataEvent_gvt = {
 	.Event_clone = (void *)SampleDataEvent_clone,
+	.Event_toString = (void *)Event_toString,
 };
 static const As3GcRef SampleDataEvent_gcRefs[] = {
 	{(uint16_t)offsetof(SampleDataEvent, type), 0},
@@ -17,6 +18,7 @@ const As3Class SampleDataEvent_class = {
 	.gvt = &SampleDataEvent_gvt,
 	.gcRefs = SampleDataEvent_gcRefs,
 	.gcRefCount = 4,
+	.qualified = "flash.events::SampleDataEvent",
 };
 
 SampleDataEvent *SampleDataEvent_new(const char *type, bool bubbles, bool cancelable, Number theposition, As3Bytes *thedata)

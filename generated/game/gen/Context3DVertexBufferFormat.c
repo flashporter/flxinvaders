@@ -11,6 +11,7 @@ const As3Class Context3DVertexBufferFormat_class = {
 	"Context3DVertexBufferFormat", NULL, (void *(*)(void))Context3DVertexBufferFormat_new,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "flash.display3D::Context3DVertexBufferFormat",
 };
 
 Context3DVertexBufferFormat *Context3DVertexBufferFormat_new(void)

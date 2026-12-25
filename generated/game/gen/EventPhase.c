@@ -9,6 +9,7 @@ const As3Class EventPhase_class = {
 	"EventPhase", NULL, (void *(*)(void))EventPhase_new,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "flash.events::EventPhase",
 };
 
 EventPhase *EventPhase_new(void)

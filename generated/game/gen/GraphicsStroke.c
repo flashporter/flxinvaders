@@ -11,6 +11,7 @@ const As3Class GraphicsStroke_class = {
 	"GraphicsStroke", NULL, NULL,
 	.gcRefs = GraphicsStroke_gcRefs,
 	.gcRefCount = 4,
+	.qualified = "flash.display::GraphicsStroke",
 };
 
 GraphicsStroke *GraphicsStroke_new(Number thickness, bool pixelHinting, const char *scaleMode, const char *caps, const char *joints, Number miterLimit, void *fill)

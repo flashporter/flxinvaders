@@ -5,6 +5,7 @@ const As3Class FlxRect_class = {
 	"FlxRect", NULL, NULL,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "org.flixel::FlxRect",
 };
 
 FlxRect *FlxRect_new(Number X, Number Y, Number Width, Number Height)

@@ -31,6 +31,7 @@ const As3Class FlxSound_class = {
 	.gvt = &FlxSound_gvt,
 	.gcRefs = FlxSound_gcRefs,
 	.gcRefCount = 7,
+	.qualified = "org.flixel::FlxSound",
 };
 
 FlxSound *FlxSound_new(void)
@@ -249,12 +250,12 @@ FlxSound *FlxSound_loadStream(FlxSound *self, const char *SoundURL, bool Looped,
  *
  * @return	This FlxSound instance (nice for chaining stuff together, if you're into that).
  */
-FlxSound *FlxSound_proximity(FlxSound *self, Number X, Number Y, FlxObject *Object, Number Radius, bool Pan)
+FlxSound *FlxSound_proximity(FlxSound *self, Number X, Number Y, FlxObject *Object_, Number Radius, bool Pan)
 {
 	AS3_SELF(self);
 	self->x = X;
 	self->y = Y;
-	AS3_STORE_FIELD(FlxObject *, self, self->_target, Object);
+	AS3_STORE_FIELD(FlxObject *, self, self->_target, Object_);
 	self->_radius = Radius;
 	self->_pan = Pan;
 	return self;

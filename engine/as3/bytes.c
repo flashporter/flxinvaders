@@ -3,11 +3,12 @@
  *
  * writeObject / readObject: AMF3, as Flash (see the section below).
  * compress / uncompress: zlib (and deflate / inflate: raw deflate). Decompression is a full inflate
- * (RFC 1951); compression writes stored blocks (valid zlib data, not smaller: ADAPTATION).
+ * (RFC 1951); compression uses the fixed Huffman codes and LZ77 matches (smaller than the data when it
+ * repeats, though larger than Flash's own output, which also builds codes of its own), else stored blocks.
  */
 #include "as3rt.h"
 
-const As3Class As3Bytes_class = {"ByteArray", NULL, NULL};
+const As3Class As3Bytes_class = {"ByteArray", NULL, NULL, .qualified = "flash.utils::ByteArray"};
 
 const char *Embed_string(const char *embedName); /* flash/flash.h */
 
@@ -48,12 +49,12 @@ static void too_big(void)
 
 /* PAGES. The heap's free memory is in pieces: Level Up!'s song (10 MB made sample by sample, then a SWF around it, as
    large again) asked for 9.8 MB with 49 MB free, the largest piece of 1 MB (3DS, 2026-12-04). From PAGED_MIN on an
-   array is in pages of PAGE_BYTES: one with the collector's header is a superblock of its pool (256 KB), or fits a
-   hole of malloc's. A page is made when something is written in it; one that is not there is all 0. Growing copies
+   array is in pages of PAGE_BYTES: one with the collector's header fits a
+   small hole of malloc's. A page is made when something is written in it; one that is not there is all 0. Growing copies
    nothing. `data` is NULL then; `pages` has capacity / PAGE_BYTES places.
    A smaller array, and the file of an [Embed], is one block as before. */
-#define PAGE_BYTES ((uint32_t)(256 * 1024 - 64))
-#define PAGED_MIN (512u * 1024u)
+#define PAGE_BYTES ((uint32_t)(64 * 1024 - 64))
+#define PAGED_MIN (128u * 1024u)
 
 /* where byte i is, and how many of `*n` from it on are in one piece; NULL: they are 0 (only to read) */
 static const char *piece(const As3Bytes *b, uint32_t i, uint32_t *n)
@@ -80,7 +81,7 @@ static char *piece_to_write(As3Bytes *b, uint32_t i, uint32_t *n)
 	return (char *)(uintptr_t)piece(b, i, n);
 }
 
-void As3Bytes_copyOut(As3Bytes *b, uint32_t at, void *to, uint32_t n)
+void As3Bytes_copyOut(const As3Bytes *b, uint32_t at, void *to, uint32_t n)
 {
 	for (char *out = to; n > 0;) {
 		uint32_t some = n;
@@ -445,10 +446,18 @@ static void put(As3Bytes *b, const void *src, uint32_t n)
 
 static uint32_t read_uint(As3Bytes *b, int size)
 {
-	const uint8_t *p = take(b, (uint32_t)size);
+	/* (a timeline is read with this, twelve numbers for each placement: a tenth of Alter's frame) */
+	const uint8_t *p;
+	if (b->pages == NULL && b->position <= b->length && b->length - b->position >= (uint32_t)size) {
+		p = (const uint8_t *)b->data + b->position;
+		b->position += (uint32_t)size;
+	} else {
+		p = take(b, (uint32_t)size);
+	}
+	const bool low = little(b);
 	uint32_t v = 0;
 	for (int i = 0; i < size; i++)
-		v |= (uint32_t)p[little(b) ? i : size - 1 - i] << (8 * i);
+		v |= (uint32_t)p[low ? i : size - 1 - i] << (8 * i);
 	return v;
 }
 
@@ -857,20 +866,20 @@ static void amf_value(AmfWriter *w, Any v, int depth)
 		return;
 	}
 	case ANY_T_STR: amf_u8(b, AMF_STRING); amf_string(w, v.u.s); return;
-	case ANY_T_POINT: case ANY_T_RECT: {
-		/* flash.geom.Point / Rectangle: their x, y (width, height) */
+	case ANY_T_POINT: case ANY_T_RECT: case ANY_T_MATRIX: case ANY_T_COLOR: {
+		/* flash.geom's: their Numbers */
 		amf_u8(b, AMF_OBJECT);
 		if (amf_object_ref(w, v)) {
 			return;
 		}
-		bool rect = v.tag == ANY_T_RECT;
+		int count;
+		const char *const *keys = as3_geom_names(v.tag, &count);
 		const Number *n = v.u.p;
-		amf_u29(b, 0x03 | ((rect ? 4u : 2u) << 4));
+		amf_u29(b, 0x03 | ((uint32_t)count << 4));
 		amf_string(w, "");
-		static const char *const keys[] = {"x", "y", "width", "height"};
-		for (int i = 0; i < (rect ? 4 : 2); i++)
+		for (int i = 0; i < count; i++)
 			amf_string(w, keys[i]);
-		for (int i = 0; i < (rect ? 4 : 2); i++)
+		for (int i = 0; i < count; i++)
 			amf_value(w, any_num(n[i]), depth + 1);
 		return;
 	}
@@ -1162,12 +1171,35 @@ typedef struct Inflate {
 	uint32_t outLen, outCap;
 	bool fixed; /* out is the caller's buffer of outCap bytes: more output is an error */
 	bool error;
+	size_t (*read)(void *arg, uint8_t *to, size_t n); /* as3_inflate_read: `in` is inflateChunk, filled again and again */
+	void *arg;
+	Huff *codes; /* three of them; NULL: the ones of the main thread (large: not on its small stack) */
 } Inflate;
+static AS3_PLAIN Huff inflateCodes[3];
+enum { INFLATE_CHUNK = 16384, INFLATE_BACK = 8 }; /* (BACK: a stored block gives the bit buffer's bytes back) */
+static AS3_PLAIN uint8_t inflateChunk[INFLATE_CHUNK + 2 * INFLATE_BACK];
+
+/* the next piece behind what is left of this one. false: there is none */
+static bool more_in(Inflate *s)
+{
+	if (s->read == NULL || s->inPos > s->inLen) {
+		return false;
+	}
+	uint32_t from = s->inPos > INFLATE_BACK ? s->inPos - INFLATE_BACK : 0, kept = s->inLen - from;
+	memmove(inflateChunk, inflateChunk + from, kept);
+	size_t got = s->read(s->arg, inflateChunk + kept, INFLATE_CHUNK);
+	s->inPos -= from;
+	s->inLen = kept + (uint32_t)got;
+	if (got == 0) {
+		s->read = NULL;
+	}
+	return got != 0;
+}
 
 static inline void refill(Inflate *s)
 {
 	while (s->bitCount <= 24) {
-		if (s->inPos < s->inLen) {
+		if (s->inPos < s->inLen || more_in(s)) {
 			s->bitBuf |= (uint32_t)s->in[s->inPos] << s->bitCount;
 		} else if (s->inPos >= s->inLen + 4) { /* read well past the end: the data is cut */
 			s->error = true;
@@ -1203,15 +1235,20 @@ static bool out_room(Inflate *s, uint32_t n)
 		s->error = true;
 		return false;
 	}
-	uint32_t cap = s->outCap ? s->outCap : 1024;
+	uint32_t oldCap = s->outCap;
+	uint8_t *old = s->out;
+	uint32_t cap = oldCap ? oldCap : 1024;
 	while (cap < s->outLen + n)
 		cap *= 2;
-	uint8_t *o = as3_alloc(cap);
+	uint8_t *o = as3_alloc_atomic(cap); /* raw decompressed bytes hold no pointers */
 	if (s->outLen) {
-		memcpy(o, s->out, s->outLen);
+		memcpy(o, old, s->outLen);
 	}
 	s->out = o;
 	s->outCap = cap;
+	if (old != NULL && oldCap >= 16u * 1024u) {
+		as3_gc_drop(old);
+	}
 	return true;
 }
 
@@ -1292,9 +1329,126 @@ static const uint16_t DIST_BASE[] = {1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65
 	4097, 6145, 8193, 12289, 16385, 24577};
 static const uint8_t DIST_EXTRA[] = {0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
 
+/* a code longer than FAST_BITS bits at the start of v: its symbol, its length in *len. -1: there is none */
+static int huff_long(const Huff *h, uint32_t v, int *len)
+{
+	int code = 0, first = 0, index = 0;
+	for (int n = 1; n < 16; n++, v >>= 1) {
+		code |= (int)(v & 1);
+		int count = h->counts[n];
+		if (code - count < first) {
+			*len = n;
+			return h->symbols[index + (code - first)];
+		}
+		index += count;
+		first = (first + count) << 1;
+		code <<= 1;
+	}
+	return -1;
+}
+
+/* The codes of a block while a whole one surely fits in the input and the output that are there: no check for each byte, the
+   bits in a register, copies four bytes at a time. It stops before a code that it does not take (the end of the block, bad
+   data, the last bytes): inflate_block goes on from there. */
+static void inflate_quick(Inflate *s, const Huff *lit, const Huff *dist)
+{
+	enum { IN_ROOM = 16, OUT_ROOM = 258 + 4 };
+	if (s->inPos + IN_ROOM > s->inLen || s->outCap < OUT_ROOM || s->outLen > s->outCap - OUT_ROOM) {
+		return;
+	}
+	const uint8_t *in = s->in + s->inPos, *inEnd = s->in + s->inLen - IN_ROOM;
+	uint8_t *out = s->out + s->outLen, *outEnd = s->out + s->outCap - OUT_ROOM;
+	uint32_t buf = s->bitBuf;
+	int count = s->bitCount;
+#define QUICK_BITS(n) \
+	if (count < (n)) { \
+		const uint32_t word = as3_load4(in); \
+		buf |= word << count; \
+		in += (31 - count) >> 3; \
+		count |= 24; \
+	}
+	while (in <= inEnd && out <= outEnd) {
+		QUICK_BITS(20)
+		const uint8_t *in0 = in; /* before this code */
+		uint32_t buf0 = buf;
+		int count0 = count, n;
+		int sym = lit->fast[buf & ((1u << FAST_BITS) - 1)];
+		if (sym != 0) {
+			n = sym >> 9;
+			sym &= 511;
+		} else {
+			sym = huff_long(lit, buf, &n);
+			if (sym < 0) {
+				break;
+			}
+		}
+		if (sym == 256 || sym > 285) {
+			break;
+		}
+		buf >>= n;
+		count -= n;
+		if (sym < 256) {
+			*out++ = (uint8_t)sym;
+			continue;
+		}
+		sym -= 257;
+		n = LEN_EXTRA[sym];
+		uint32_t len = LEN_BASE[sym] + (buf & ((1u << n) - 1));
+		buf >>= n;
+		count -= n;
+		QUICK_BITS(15)
+		int ds = dist->fast[buf & ((1u << FAST_BITS) - 1)];
+		if (ds != 0) {
+			n = ds >> 9;
+			ds &= 511;
+		} else {
+			ds = huff_long(dist, buf, &n);
+		}
+		uint32_t d = 0;
+		if (ds >= 0 && ds < 30) {
+			buf >>= n;
+			count -= n;
+			n = DIST_EXTRA[ds];
+			QUICK_BITS(n)
+			d = DIST_BASE[ds] + (buf & ((1u << n) - 1));
+			buf >>= n;
+			count -= n;
+		}
+		if (d == 0 || d > (uint32_t)(out - s->out)) { /* bad data: inflate_block says so */
+			in = in0;
+			buf = buf0;
+			count = count0;
+			break;
+		}
+		const uint8_t *from = out - d;
+		uint8_t *end = out + len;
+		if (d >= 4) {
+			do { /* (up to three bytes too many: OUT_ROOM) */
+				as3_store4(out, as3_load4(from));
+				out += 4;
+				from += 4;
+			} while (out < end);
+			out = end;
+		} else if (d == 1) {
+			memset(out, from[0], len);
+			out = end;
+		} else {
+			while (out < end) {
+				*out++ = *from++;
+			}
+		}
+	}
+#undef QUICK_BITS
+	s->inPos = (uint32_t)(in - s->in);
+	s->outLen = (uint32_t)(out - s->out);
+	s->bitBuf = count < 32 ? buf & ((1u << count) - 1) : buf; /* (above count: bits of the bytes still at inPos) */
+	s->bitCount = count;
+}
+
 static void inflate_block(Inflate *s, const Huff *lit, const Huff *dist)
 {
 	for (;;) {
+		inflate_quick(s, lit, dist);
 		int sym = huff_decode(s, lit);
 		if (s->error || sym == 256) {
 			return;
@@ -1332,6 +1486,7 @@ static void inflate_block(Inflate *s, const Huff *lit, const Huff *dist)
 
 static bool inflate_raw(Inflate *s)
 {
+	Huff *codes = s->codes != NULL ? s->codes : inflateCodes, *lit = &codes[0], *dist = &codes[1], *clh = &codes[2];
 	int last;
 	do {
 		last = bits(s, 1);
@@ -1341,8 +1496,10 @@ static bool inflate_raw(Inflate *s)
 			uint32_t unread = (uint32_t)(s->bitCount / 8);
 			s->inPos -= unread;
 			s->bitBuf = 0, s->bitCount = 0;
-			if (s->inPos + 4 > s->inLen) {
-				return false;
+			while (s->inPos + 4 > s->inLen) {
+				if (!more_in(s)) {
+					return false;
+				}
 			}
 			uint32_t len = s->in[s->inPos] | (uint32_t)s->in[s->inPos + 1] << 8;
 			uint32_t nlen = s->in[s->inPos + 2] | (uint32_t)s->in[s->inPos + 3] << 8;
@@ -1351,14 +1508,20 @@ static bool inflate_raw(Inflate *s)
 				return false;
 			}
 			s->inPos += 4;
-			if (s->inPos + len > s->inLen || !out_room(s, len)) {
+			if ((s->read == NULL && s->inPos + len > s->inLen) || !out_room(s, len)) {
 				return false;
 			}
-			memcpy(s->out + s->outLen, s->in + s->inPos, len);
-			s->outLen += len;
-			s->inPos += len;
+			while (len > 0) {
+				uint32_t n = s->inLen - s->inPos < len ? s->inLen - s->inPos : len;
+				if (n == 0 && !more_in(s)) {
+					return false;
+				}
+				memcpy(s->out + s->outLen, s->in + s->inPos, n);
+				s->outLen += n;
+				s->inPos += n;
+				len -= n;
+			}
 		} else if (type == 1 || type == 2) {
-			static Huff lit, dist; /* large: not on the stack (the 3DS main thread's is small) */
 			uint8_t lengths[320] = {0};
 			if (type == 1) {
 				int i = 0;
@@ -1366,9 +1529,9 @@ static bool inflate_raw(Inflate *s)
 				for (; i < 256; i++) lengths[i] = 9;
 				for (; i < 280; i++) lengths[i] = 7;
 				for (; i < 288; i++) lengths[i] = 8;
-				huff_build(&lit, lengths, 288);
+				huff_build(lit, lengths, 288);
 				for (i = 0; i < 30; i++) lengths[i] = 5;
-				huff_build(&dist, lengths, 30);
+				huff_build(dist, lengths, 30);
 			} else {
 				int hlit = bits(s, 5) + 257, hdist = bits(s, 5) + 1, hclen = bits(s, 4) + 4;
 				static const uint8_t order[19] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
@@ -1378,11 +1541,10 @@ static bool inflate_raw(Inflate *s)
 				if (s->error) {
 					return false;
 				}
-				static Huff clh;
-				huff_build(&clh, cl, 19);
+				huff_build(clh, cl, 19);
 				int n = 0;
 				while (n < hlit + hdist && !s->error) {
-					int sym = huff_decode(s, &clh);
+					int sym = huff_decode(s, clh);
 					if (sym < 0) {
 						return false;
 					}
@@ -1410,10 +1572,10 @@ static bool inflate_raw(Inflate *s)
 				if (s->error || n != hlit + hdist) {
 					return false;
 				}
-				huff_build(&lit, lengths, hlit);
-				huff_build(&dist, lengths + hlit, hdist);
+				huff_build(lit, lengths, hlit);
+				huff_build(dist, lengths + hlit, hdist);
 			}
-			inflate_block(s, &lit, &dist);
+			inflate_block(s, lit, dist);
 		} else {
 			return false;
 		}
@@ -1427,7 +1589,30 @@ static bool inflate_raw(Inflate *s)
 /* raw deflate data -> exactly outLen bytes at out (as3.h). false: bad data, or not that many bytes */
 bool as3_inflate_into(const uint8_t *in, size_t inLen, uint8_t *out, size_t outLen)
 {
+	return as3_inflate_apart(NULL, in, inLen, out, outLen);
+}
+
+bool as3_inflate_read(size_t (*read)(void *arg, uint8_t *to, size_t n), void *arg, uint8_t *out, size_t outLen)
+{
 	Inflate s = {0};
+	s.in = inflateChunk;
+	s.read = read;
+	s.arg = arg;
+	s.out = out;
+	s.outCap = (uint32_t)outLen;
+	s.fixed = true;
+	return inflate_raw(&s) && s.outLen == outLen;
+}
+
+size_t as3_inflate_work(void)
+{
+	return 3 * sizeof(Huff);
+}
+
+bool as3_inflate_apart(void *work, const uint8_t *in, size_t inLen, uint8_t *out, size_t outLen)
+{
+	Inflate s = {0};
+	s.codes = work;
 	s.in = in;
 	s.inLen = (uint32_t)inLen;
 	s.out = out;
@@ -1457,9 +1642,14 @@ static uint32_t adler32_of(const uint8_t *p, uint32_t n)
 static void decompress(As3Bytes *b, bool zlib)
 {
 	As3Bytes_init(b);
+	if (b->length == 0) { /* nothing gives nothing, no #2058 (avmplus ByteArray::UncompressViaZlibVariant) */
+		return;
+	}
 	Inflate s = {0};
+	bool copiedIn = b->pages != NULL;
+	uint32_t inLen = b->length;
 	s.in = (const uint8_t *)flat(b);
-	s.inLen = b->length;
+	s.inLen = inLen;
 	bool ok = true;
 	if (zlib) {
 		if (s.inLen < 6) {
@@ -1490,22 +1680,186 @@ static void decompress(As3Bytes *b, bool zlib)
 		}
 	}
 	if (!ok) {
+		if (copiedIn && inLen >= 16u * 1024u) {
+			as3_gc_drop((void *)s.in);
+		}
+		if (s.out != NULL && s.outCap >= 16u * 1024u) {
+			as3_gc_drop(s.out);
+		}
 		as3_throw(as3_make_error("IOError", "Error #2058: There was an error decompressing the data.", 2058));
 		return;
 	}
 	replace_data(b, s.out ? s.out : (const uint8_t *)"", s.outLen);
+	if (copiedIn && inLen >= 16u * 1024u) {
+		as3_gc_drop((void *)s.in);
+	}
+	if (s.out != NULL && s.outCap >= 16u * 1024u) {
+		as3_gc_drop(s.out);
+	}
+}
+
+/* deflate with the fixed Huffman codes (RFC 1951 3.2.6) and LZ77 matches found through a hash of the
+   next 3 bytes: compress() and deflate() made data smaller than it was, as Flash's do (they wrote stored
+   blocks only, a little larger than the data). One block; NULL when it would not be smaller than stored
+   blocks (data that does not repeat), or when there is no memory for the match tables */
+typedef struct Deflate {
+	uint8_t *out;
+	uint32_t o, cap;
+	uint32_t bits;
+	int count;
+} Deflate;
+
+enum { DEFLATE_WINDOW = 32768, DEFLATE_HASH = 1 << 15, DEFLATE_CHAIN = 64, DEFLATE_MIN = 3, DEFLATE_MAX = 258 };
+
+/* (LEN_BASE, LEN_EXTRA, DIST_BASE and DIST_EXTRA: the tables of inflate above) */
+
+/* n bits of v, the first bit first (the extra bits of a length or distance) */
+static void deflate_bits(Deflate *d, uint32_t v, int n)
+{
+	d->bits |= v << d->count;
+	d->count += n;
+	while (d->count >= 8) {
+		if (d->o < d->cap) {
+			d->out[d->o] = (uint8_t)d->bits;
+		}
+		d->o++;
+		d->bits >>= 8;
+		d->count -= 8;
+	}
+}
+
+/* a Huffman code of n bits: its first bit is the code's highest */
+static void deflate_code(Deflate *d, uint32_t code, int n)
+{
+	uint32_t r = 0;
+	for (int i = 0; i < n; i++) {
+		r = (r << 1) | ((code >> i) & 1);
+	}
+	deflate_bits(d, r, n);
+}
+
+static void deflate_symbol(Deflate *d, int s)
+{
+	if (s < 144) {
+		deflate_code(d, 0x30 + (uint32_t)s, 8);
+	} else if (s < 256) {
+		deflate_code(d, 0x190 + (uint32_t)(s - 144), 9);
+	} else if (s < 280) {
+		deflate_code(d, (uint32_t)(s - 256), 7);
+	} else {
+		deflate_code(d, 0xC0 + (uint32_t)(s - 280), 8);
+	}
+}
+
+static void deflate_match(Deflate *d, uint32_t len, uint32_t dist)
+{
+	int l = 28;
+	while (LEN_BASE[l] > len) {
+		l--;
+	}
+	deflate_symbol(d, 257 + l);
+	deflate_bits(d, len - LEN_BASE[l], LEN_EXTRA[l]);
+	int k = 29;
+	while (DIST_BASE[k] > dist) {
+		k--;
+	}
+	deflate_code(d, (uint32_t)k, 5);
+	deflate_bits(d, dist - DIST_BASE[k], DIST_EXTRA[k]);
+}
+
+static uint32_t deflate_hash(const uint8_t *p)
+{
+	return ((uint32_t)p[0] << 10 ^ (uint32_t)p[1] << 5 ^ p[2]) & (DEFLATE_HASH - 1);
+}
+
+/* the deflate stream of in[0..n) into out (cap bytes), after `start` bytes already there; its end, or 0
+   when it does not fit */
+static uint32_t deflate_fixed(const uint8_t *in, uint32_t n, uint8_t *out, uint32_t start, uint32_t cap)
+{
+	int32_t *head = malloc(DEFLATE_HASH * sizeof(int32_t));
+	int32_t *prev = malloc(DEFLATE_WINDOW * sizeof(int32_t));
+	if (head == NULL || prev == NULL) {
+		free(head);
+		free(prev);
+		return 0;
+	}
+	for (uint32_t i = 0; i < DEFLATE_HASH; i++) {
+		head[i] = -1;
+	}
+	Deflate d = {out, start, cap, 0, 0};
+	deflate_bits(&d, 1, 1); /* the last block */
+	deflate_bits(&d, 1, 2); /* fixed codes */
+	uint32_t pos = 0;
+	while (pos < n && d.o < d.cap) {
+		uint32_t best = 0, bestDist = 0;
+		if (n - pos >= DEFLATE_MIN) {
+			uint32_t h = deflate_hash(in + pos);
+			int32_t cand = head[h];
+			uint32_t most = n - pos < DEFLATE_MAX ? n - pos : DEFLATE_MAX;
+			for (int chain = 0; cand >= 0 && pos - (uint32_t)cand <= DEFLATE_WINDOW && chain < DEFLATE_CHAIN; chain++) {
+				const uint8_t *a = in + cand, *b = in + pos;
+				if (a[best] == b[best]) {
+					uint32_t len = 0;
+					while (len < most && a[len] == b[len]) {
+						len++;
+					}
+					if (len > best) {
+						best = len;
+						bestDist = pos - (uint32_t)cand;
+						if (len == most) {
+							break;
+						}
+					}
+				}
+				cand = prev[cand % DEFLATE_WINDOW];
+			}
+		}
+		uint32_t step = 1;
+		if (best >= DEFLATE_MIN) {
+			deflate_match(&d, best, bestDist);
+			step = best;
+		} else {
+			deflate_symbol(&d, in[pos]);
+		}
+		/* every place passed goes into the hash, so later matches can start there */
+		for (uint32_t i = 0; i < step; i++, pos++) {
+			if (n - pos >= DEFLATE_MIN) {
+				uint32_t h = deflate_hash(in + pos);
+				prev[pos % DEFLATE_WINDOW] = head[h];
+				head[h] = (int32_t)pos;
+			}
+		}
+	}
+	free(head);
+	free(prev);
+	deflate_symbol(&d, 256);
+	deflate_bits(&d, 0, 7); /* the last bits, to a whole byte */
+	return d.o <= d.cap ? d.o : 0;
 }
 
 static void compress_stored(As3Bytes *b, bool zlib)
 {
 	As3Bytes_init(b);
 	uint32_t n = b->length;
+	uint32_t storedLen = n + (n / 65535 + 1) * 5 + (zlib ? 6 : 0);
 	uint8_t *out = as3_alloc_atomic(n + n / 65535 * 5 + 16);
 	const char *in = flat(b);
 	uint32_t o = 0;
 	if (zlib) {
 		out[o++] = 0x78;
 		out[o++] = 0x01;
+	}
+	/* Huffman-coded when that is smaller (it leaves room for the 4 bytes of Adler-32) */
+	uint32_t end = n > 0 ? deflate_fixed((const uint8_t *)in, n, out, o, storedLen - (zlib ? 4 : 0)) : 0;
+	if (end > 0 && end + (zlib ? 4 : 0) < storedLen) {
+		o = end;
+		if (zlib) {
+			uint32_t adler = adler32_of((const uint8_t *)in, n);
+			out[o++] = (uint8_t)(adler >> 24), out[o++] = (uint8_t)(adler >> 16), out[o++] = (uint8_t)(adler >> 8), out[o++] = (uint8_t)adler;
+		}
+		replace_data(b, out, o);
+		b->position = b->length;
+		return;
 	}
 	uint32_t pos = 0;
 	do {
@@ -1613,4 +1967,114 @@ Any As3Bytes_dyncall(As3Bytes *b, const char *name, int argc, const Any *argv, b
 	if (!strcmp(name, "compress")) { As3Bytes_compress(b, argc > 0 ? any_to_str(a0) : NULL); return ANY_UNDEF; }
 	*handled = false;
 	return ANY_UNDEF;
+}
+
+/* DOMAIN MEMORY (as3rt.h). The array is named by its ApplicationDomain too, which keeps it alive. A program can ask for
+   66 MB there (Samorost 1): the pages above give it only what it writes. Both processors are little-endian. */
+static As3Bytes *domainMemory;
+
+void NativeMemory_use(As3Bytes *memory)
+{
+	domainMemory = memory;
+}
+
+static void memory_outside(void)
+{
+	as3_throw(as3_make_error("RangeError", "Error #1506: The specified range is invalid.", 1506));
+}
+
+static inline void memory_load(int32_t addr, void *to, uint32_t n)
+{
+	const As3Bytes *b = domainMemory;
+	if (b == NULL || (uint32_t)addr >= b->length || b->length - (uint32_t)addr < n) {
+		memory_outside();
+		return;
+	}
+	uint32_t some = n;
+	const char *p = piece(b, (uint32_t)addr, &some);
+	if (some == n && p != NULL) {
+		memcpy(to, p, n);
+	} else {
+		As3Bytes_copyOut(b, (uint32_t)addr, to, n);
+	}
+}
+
+static inline void memory_store(int32_t addr, const void *from, uint32_t n)
+{
+	As3Bytes *b = domainMemory;
+	if (b == NULL || (uint32_t)addr >= b->length || b->length - (uint32_t)addr < n) {
+		memory_outside();
+		return;
+	}
+	uint32_t some = n;
+	char *p = piece_to_write(b, (uint32_t)addr, &some);
+	if (some == n) {
+		memcpy(p, from, n);
+	} else {
+		copy_in(b, (uint32_t)addr, from, n);
+	}
+}
+
+int32_t NativeMemory_li8(int32_t addr)
+{
+	uint8_t v = 0;
+	memory_load(addr, &v, sizeof v);
+	return v;
+}
+
+int32_t NativeMemory_li16(int32_t addr)
+{
+	uint16_t v = 0;
+	memory_load(addr, &v, sizeof v);
+	return v;
+}
+
+int32_t NativeMemory_li32(int32_t addr)
+{
+	int32_t v = 0;
+	memory_load(addr, &v, sizeof v);
+	return v;
+}
+
+Number NativeMemory_lf32(int32_t addr)
+{
+	float v = 0;
+	memory_load(addr, &v, sizeof v);
+	return (Number)v;
+}
+
+Number NativeMemory_lf64(int32_t addr)
+{
+	double v = 0;
+	memory_load(addr, &v, sizeof v);
+	return (Number)v;
+}
+
+void NativeMemory_si8(int32_t value, int32_t addr)
+{
+	uint8_t v = (uint8_t)value;
+	memory_store(addr, &v, sizeof v);
+}
+
+void NativeMemory_si16(int32_t value, int32_t addr)
+{
+	uint16_t v = (uint16_t)value;
+	memory_store(addr, &v, sizeof v);
+}
+
+void NativeMemory_si32(int32_t value, int32_t addr)
+{
+	memory_store(addr, &value, sizeof value);
+}
+
+void NativeMemory_sf32(Number value, int32_t addr)
+{
+	float v = (float)value;
+	memory_store(addr, &v, sizeof v);
+}
+
+void NativeMemory_sf64(Number value, int32_t addr)
+{
+	double v = (double)value;
+	memory_store(addr, &v, sizeof v);
 }

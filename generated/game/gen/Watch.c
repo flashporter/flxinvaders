@@ -6,27 +6,39 @@ uint32_t Watch_LINE_HEIGHT = 15;
 
 static const GameVT Watch_gvt = {
 	.DisplayObject_contentRect = (void *)Sprite_contentRect,
-	.DisplayObject_contentBox = (void *)DisplayObject_contentBox,
+	.DisplayObject_contentBox = (void *)Sprite_contentBox,
+	.DisplayObject_solidRect = (void *)Sprite_solidRect,
 	.DisplayObject_renderContent = (void *)Sprite_renderContent,
+	.DisplayObject_sigOf = (void *)Sprite_sigOf,
 	.FlxWindow_destroy = (void *)Watch_destroy,
 	.FlxWindow_updateSize = (void *)Watch_updateSize,
-	.DisplayObject_sigOf = (void *)Sprite_sigOf,
+	.DisplayObject_dropPictures = (void *)DisplayObject_dropPictures,
 	.EventDispatcher_addEventListener = (void *)DisplayObject_addEventListener,
 	.EventDispatcher_removeEventListener = (void *)DisplayObject_removeEventListener,
+	.DisplayObject_renderLayered = (void *)DisplayObjectContainer_renderLayered,
 	.EventDispatcher_eventParent = (void *)DisplayObject_eventParent,
 	.DisplayObject_addBounds = (void *)DisplayObjectContainer_addBounds,
+	.DisplayObject_addPoints = (void *)DisplayObjectContainer_addPoints,
 	.DisplayObject_get_width = (void *)DisplayObject_get_width,
 	.DisplayObject_set_width = (void *)DisplayObject_set_width,
 	.DisplayObject_get_height = (void *)DisplayObject_get_height,
 	.DisplayObject_set_height = (void *)DisplayObject_set_height,
 	.DisplayObject_contentHitTest = (void *)Sprite_contentHitTest,
 	.DisplayObject_hitTestLocal = (void *)DisplayObjectContainer_hitTestLocal,
-	.DisplayObject_hitTestPoint = (void *)DisplayObjectContainer_hitTestPoint,
+	.DisplayObject_hitTestPoint = (void *)DisplayObject_hitTestPoint,
+	.DisplayObject_underChildren = (void *)DisplayObjectContainer_underChildren,
+	.DisplayObject_mouseHitTest = (void *)DisplayObject_mouseHitTest,
+	.DisplayObject_staticText = (void *)DisplayObject_staticText,
 	.DisplayObject_renderTree = (void *)DisplayObjectContainer_renderTree,
 	.DisplayObject_contentCacheKey = (void *)Sprite_contentCacheKey,
 	.DisplayObject_pixelContent = (void *)Sprite_pixelContent,
 	.DisplayObject_contentRecordable = (void *)Sprite_contentRecordable,
+	.DisplayObject_contentDrawn = (void *)Sprite_contentDrawn,
+	.DisplayObject_contentPolygons = (void *)Sprite_contentPolygons,
 	.DisplayObject_drawContent = (void *)Sprite_drawContent,
+	.DisplayObject_filterReach = (void *)DisplayObjectContainer_filterReach,
+	.InteractiveObject_tabByItself = (void *)Sprite_tabByItself,
+	.EventDispatcher_dispatchEvent = (void *)EventDispatcher_dispatchEvent,
 	.EventDispatcher_holdsMethodsWeakly = (void *)EventDispatcher_holdsMethodsWeakly,
 	.IEventDispatcher_addEventListener = (void *)DisplayObject_addEventListener,
 	.IEventDispatcher_removeEventListener = (void *)DisplayObject_removeEventListener,
@@ -43,21 +55,29 @@ static const As3GcRef Watch_gcRefs[] = {
 	{(uint16_t)offsetof(Watch, _parent), 0},
 	{(uint16_t)offsetof(Watch, loadedBy), 0},
 	{(uint16_t)offsetof(Watch, blendMode), 0},
-	{(uint16_t)offsetof(Watch, filters), 0},
+	{(uint16_t)offsetof(Watch, ownFilters), 0},
 	{(uint16_t)offsetof(Watch, scrollRect), 0},
 	{(uint16_t)offsetof(Watch, opaqueBackground), 1},
 	{(uint16_t)offsetof(Watch, accessibilityProperties), 1},
 	{(uint16_t)offsetof(Watch, scale9Grid), 0},
 	{(uint16_t)offsetof(Watch, _clipBd), 0},
 	{(uint16_t)offsetof(Watch, _filterBd), 0},
+	{(uint16_t)offsetof(Watch, _filterSrcBd), 0},
+	{(uint16_t)offsetof(Watch, _filterLocBd), 0},
 	{(uint16_t)offsetof(Watch, _cacheBd), 0},
 	{(uint16_t)offsetof(Watch, _ct), 0},
+	{(uint16_t)offsetof(Watch, _hitBox), 0},
+	{(uint16_t)offsetof(Watch, holder), 0},
 	{(uint16_t)offsetof(Watch, focusRect), 1},
 	{(uint16_t)offsetof(Watch, contextMenu), 1},
+	{(uint16_t)offsetof(Watch, accessibilityImplementation), 0},
 	{(uint16_t)offsetof(Watch, _children), 0},
+	{(uint16_t)offsetof(Watch, _outline), 0},
+	{(uint16_t)offsetof(Watch, _still), 0},
 	{(uint16_t)offsetof(Watch, hitArea), 0},
-	{(uint16_t)offsetof(Watch, soundTransform), 1},
+	{(uint16_t)offsetof(Watch, _soundTransform), 0},
 	{(uint16_t)offsetof(Watch, _graphics), 0},
+	{(uint16_t)offsetof(Watch, _dropTarget), 0},
 	{(uint16_t)offsetof(Watch, minSize), 0},
 	{(uint16_t)offsetof(Watch, maxSize), 0},
 	{(uint16_t)offsetof(Watch, _bounds), 0},
@@ -75,7 +95,8 @@ const As3Class Watch_class = {
 	"Watch", &FlxWindow_class, NULL,
 	.gvt = &Watch_gvt,
 	.gcRefs = Watch_gcRefs,
-	.gcRefCount = 35,
+	.gcRefCount = 43,
+	.qualified = "org.flixel.system.debug::Watch",
 };
 
 Watch *Watch_new(const char *Title, Number Width, Number Height, bool Resizable, Rectangle *Bounds, uint32_t BGColor, uint32_t TopColor)
@@ -108,12 +129,12 @@ void Watch_ctor(Watch *self, const char *Title, Number Width, Number Height, boo
 {
 	SUPER(FlxWindow_ctor((FlxWindow *)self, Title, Width, Height, Resizable, Bounds, BGColor, TopColor));
 	AS3_STORE_FIELD(Sprite *, self, self->_names, Sprite_new());
-	AS3_NN(Sprite *, self->_names)->x = 2;
-	AS3_NN(Sprite *, self->_names)->y = 15;
+	as3_shown_num(&AS3_NN(Sprite *, self->_names)->x, offsetof(Sprite, x), 2);
+	as3_shown_num(&AS3_NN(Sprite *, self->_names)->y, offsetof(Sprite, y), 15);
 	DisplayObjectContainer_addChild((DisplayObjectContainer *)self, (DisplayObject *)self->_names);
 	AS3_STORE_FIELD(Sprite *, self, self->_values, Sprite_new());
-	AS3_NN(Sprite *, self->_values)->x = 2;
-	AS3_NN(Sprite *, self->_values)->y = 15;
+	as3_shown_num(&AS3_NN(Sprite *, self->_values)->x, offsetof(Sprite, x), 2);
+	as3_shown_num(&AS3_NN(Sprite *, self->_values)->y, offsetof(Sprite, y), 15);
 	DisplayObjectContainer_addChild((DisplayObjectContainer *)self, (DisplayObject *)self->_values);
 	AS3_STORE_FIELD(As3List *, self, self->_watching, List_new());
 	self->editing = false;
@@ -288,7 +309,7 @@ void Watch_updateSize(Watch *self)
 		self->_height = AS3_UINT((((Number)(List_length(AS3_NN(As3List *, self->_watching))) * Watch_LINE_HEIGHT) + 17));
 	}
 	SUPER(FlxWindow_updateSize((FlxWindow *)self));
-	AS3_NN(Sprite *, self->_values)->x = (((Number)self->_width / 2) + 2);
+	as3_shown_num(&AS3_NN(Sprite *, self->_values)->x, offsetof(Sprite, x), (((Number)self->_width / 2) + 2));
 	i = 0;
 	l = List_length(AS3_NN(As3List *, self->_watching));
 	while ((int64_t)i < (int64_t)l) {

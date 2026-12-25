@@ -10,6 +10,8 @@
  */
 #ifndef AS3_AVM1_H
 #define AS3_AVM1_H
+#include <math.h>
+#include <string.h>
 #include "as3.h"
 #include "as3rt.h"
 
@@ -32,14 +34,16 @@ typedef struct Avm1Symbol {
 
 /* what AS2 Sound asks the platform: set by it (the flash layer wraps the sound
    backend). NULL functions are ignored. */
+enum { AVM1_ALL_VOICES = -1 };
 typedef struct Avm1Sound {
 	int (*load)(const char *name);   /* a sound of the game's files; -1: not there */
 	int (*play)(int sound, Number startMs, int loops, Number volume, Number pan); /* -> voice, -1: none */
-	void (*stop)(int voice);
+	void (*stop)(int voice);         /* AVM1_ALL_VOICES: every one */
 	void (*setVolume)(int voice, Number volume); /* 0..100 */
 	void (*setPan)(int voice, Number pan);       /* -100..100 */
 	bool (*finished)(int voice);
 	Number (*position)(int voice);
+	Number (*length)(int sound); /* milliseconds */
 } Avm1Sound;
 
 struct Avm1;
@@ -75,6 +79,19 @@ typedef struct Avm1Program {
 	uint32_t hintCount;
 } Avm1Program;
 
+/* what the ids and names of one SWF mean: the fields of Avm1 with these names. They change place while the clips of a loaded SWF
+   run (avm1_load.inc) */
+typedef struct Avm1Set {
+	const struct Avm1ClipData *movie, **library;
+	const Avm1Symbol *symbols;
+	const struct Avm1ButtonData *buttons;
+	const struct Avm1TextVar *textVars;
+	As3Dict *classes;
+	uint8_t *initDone;
+	uint32_t movieBytes;
+	int movieCount, librarySize, symbolCount, buttonCount, textVarCount;
+} Avm1Set;
+
 typedef struct Avm1 {
 	As3List *stack;   /* Any items, the top at the end */
 	As3Dict *scope;   /* the variables of the clip being run */
@@ -85,10 +102,12 @@ typedef struct Avm1 {
 	const unsigned char *code;
 	uint32_t at, length;
 	Any thisArg;
+	Any baseClip;     /* the clip the running code was written in: what its bare gotoAndStop, stop, play and _x act on */
 	Any returnValue;
 	As3List *arguments;
 	As3List *constantPool; /* ActionConstantPool of the frame (Push's constants) */
 	Any superHome;    /* the prototype the next called function was found on, for its super (a super call sets it) */
+	Any pressedClip, overClip; /* the clips the mouse is down on and over (those that take it), else undefined */
 	bool returned;
 	int depth;        /* function calls inside each other, stopped at AVM1_MAX_DEPTH */
 	/* the movie being played (Avm1Movie_new): a placed sprite is found here */
@@ -107,7 +126,22 @@ typedef struct Avm1 {
 	/* input, set by the platform (or a test): is that Flash key down now */
 	bool (*keyDown)(uint32_t keyCode);
 	uint32_t movieBytes;
+	const char *url; /* _url of the movie (port.json "translated": {"url"}); NULL: not known */
 	Any (*picture)(int id); /* optional leaf or button from the SWF library */
+	/* optional: `picture` will be asked for this one within the next AVM1_AHEAD frames (its file can be read by then), or,
+	   likely, whenever a clip that stands still goes on. An id is told once in AVM1_TOLD frames of the movie */
+	void (*soon)(int id, bool likely);
+	uint8_t *soonTold; /* a bit for each id, then the same for the likely ones */
+	int soonAge;
+	As3List *timers;  /* setInterval, setTimeout (avm1_host.inc) */
+	int32_t timerId;
+	struct {
+		const struct Avm1SoundEvent *event; /* NULL: free */
+		int voice;
+		Number start; /* getTimer() then */
+	} fading[8]; /* timeline sounds with an envelope that has not ended (fade_sounds) */
+	uint32_t lastKey, lastChar; /* Key.getCode, Key.getAscii */
+	As3Dict *classes; /* Object.registerClass: a symbol's id -> its class. NULL: none yet */
 	/* FSCommand (getURL("FSCommand:...")): set by the platform (a test can read it) */
 	void (*fsCommand)(const char *command, const char *arg);
 	/* the sound backend, set by the platform (AS2 Sound) */
@@ -115,6 +149,12 @@ typedef struct Avm1 {
 	As3List *activeSounds;
 	As3Dict *soundProto; /* Sound.prototype */
 	As3Dict *xmlProto;   /* XML.prototype (AS2 XML) */
+	/* the DoInitAction blocks of the frames a running script's goto reached (clip, timeline, block per
+	   entry): Flash runs them once a function call returns or the outermost script ends, before the
+	   queued DoActions */
+	As3List *initQueue;
+	bool drainingInits;
+	As3Dict *colorProto; /* Color.prototype (AS2 Color) */
 	const struct Avm1ClipData **library;
 	int librarySize;
 	const Avm1Program *program;
@@ -127,13 +167,25 @@ typedef struct Avm1 {
 	uint32_t advanceVisits;
 	void *mathClass; /* cached Math class pointer for fast Math.* dispatch */
 	void *prof; /* opt-in body profiler (Avm1_profEnable), NULL when disabled */
-	/* the sprites whose DoInitAction has run (bit per character id): Flash runs it once a movie */
-	uint8_t initDone[65536 / 8];
+	/* the sprites whose DoInitAction has run (bit per character id): Flash runs it once a movie. initDone is initOwn, or a loaded
+	   movie's while its clips run (avm1_load.inc) */
+	uint8_t initOwn[65536 / 8];
+	uint8_t *initDone;
+	const struct Avm1Load *const *loads; /* the SWFs it can load (Avm1Movie_setLoads) */
+	int loadCount;
+	struct Avm1Loaded *from; /* the loaded movie whose library, symbols, buttons... are in the fields above; NULL: the game's own */
+	Avm1Set own; /* the game's own, while `from` is another */
 	/* a goto made by running code: the target frame's DoActions wait here (clip, code, length per
 	   entry) and run once the outermost script has finished, as in Flash */
 	As3List *actionQueue;
 	bool queueGoto;     /* set around a goto's run_frame: its DoActions go to actionQueue */
 	bool drainingQueue; /* actionQueue is being run: a script that ends inside does not run it again */
+	/* the clip of the action block that run_block is running, and the vm depth it runs at: once that
+	   clip is removed (a goto past its frames, removeMovieClip), Flash ends the block's remaining
+	   actions. removals counts the clips removed so far, so a block checks only after one. */
+	As3Dict *blockClip;
+	int blockDepth;
+	uint32_t removals;
 } Avm1;
 
 void Avm1_profEnable(Avm1 *vm, bool on);
@@ -141,6 +193,7 @@ void Avm1_profReport(const Avm1 *vm, void *file);
 
 Any Avm1_loadProperty(Avm1 *vm, Any current, Any target, Any index);
 void Avm1_storeProperty(Avm1 *vm, Any current, Any target, Any index, Any value);
+Any Avm1_extract(Any s, Any index, Any count);
 Any Avm1_less_slow(Any a, Any b);
 static inline Any Avm1_less(Any a, Any b)
 {
@@ -153,22 +206,202 @@ Any Avm1_pushNumber(const unsigned char *p, bool wide);
 bool Avm1_callFunction(Avm1 *vm);
 bool Avm1_callMethod(Avm1 *vm);
 Any Avm1_takeOperand(Avm1 *vm);
-Any Avm1_loadMember(Any object, Any key);
+Any Avm1_loadMemberSlow(Any object, Any key);
+/* the common case inline: an Array read by a number within its length (generated AOT bodies compile this in) */
+static inline Any Avm1_loadMember(Any object, Any key)
+{
+	if (object.tag == ANY_T_OBJ && key.tag == ANY_T_NUM) {
+		const As3Object *o = object.u.p;
+		if (as3_is_list_class(o->klass)) {
+			const As3List *l = (const As3List *)o;
+			uint32_t i = (uint32_t)AS3_INT(key.u.n);
+			if ((double)i == key.u.n && i < l->length) {
+				return List_get(l, (int32_t)i);
+			}
+		}
+	}
+	return Avm1_loadMemberSlow(object, key);
+}
 Any Avm1_loadVariable(Avm1 *vm, Any key);
 void Avm1_storeMember(Any object, Any key, Any value);
 void Avm1_storeVariable(Avm1 *vm, Any key, Any value);
 
-/* Whole-body AOT runtime helpers */
-Any Avm1_getVarPlain(Avm1 *vm, const char *name, uint32_t *hint);
-void Avm1_setVarPlain(Avm1 *vm, const char *name, Any value, uint32_t *hint);
+/* Whole-body AOT runtime helpers. The plain-name lookups and Math method calls take a fast inline
+   path here: the per-site 16-bit hint usually names the object's own slot (a global variable or a
+   clip's field), which is most of the property traffic of a game's frame (Super Mario 63's frames
+   make thousands of them). A miss goes to the general lookup in avm1.c. */
+Any Avm1_getVarPlainSlow(Avm1 *vm, const char *name, uint32_t *hint);
+void Avm1_setVarPlainSlow(Avm1 *vm, const char *name, Any value, uint32_t *hint);
 Any Avm1_getVarName(Avm1 *vm, const char *name);
 void Avm1_setVarName(Avm1 *vm, const char *name, Any value);
-Any Avm1_getMemberPlain(Any object, const char *name, uint32_t *hint);
-void Avm1_setMemberPlain(Any object, const char *name, Any value, uint32_t *hint);
+Any Avm1_getMemberPlainSlow(Any object, const char *name, uint32_t *hint);
+void Avm1_setMemberPlainSlow(Any object, const char *name, Any value, uint32_t *hint);
+extern bool avm1_everXml; /* a movie uses XML: its objects resolve every member through the XML code */
 Any Avm1_getMemberName(Any object, const char *name);
+/* the display object of a movie clip, button or text field (the clip itself is the movie's object: a dict); undefined: none */
+Any Avm1_displayOf(Any clip);
 void Avm1_setMemberName(Any object, const char *name, Any value);
+/* the clip nearest to `root` (itself first) that has a variable, a function or a child of this name itself; undefined: none */
+Any Avm1_ownerOf(Any root, const char *name);
 bool Avm1_callMethodArgs(Avm1 *vm, Any object, const char *name, int argc, const Any *args, Any *out);
-bool Avm1_callMethodPlain(Avm1 *vm, Any object, const char *name, int argc, const Any *args, Any *out, uint32_t *hint);
+bool Avm1_callMethodPlainSlow(Avm1 *vm, Any object, const char *name, int argc, const Any *args, Any *out, uint32_t *hint);
+static inline Any Avm1_getVarPlain(Avm1 *vm, const char *name, uint32_t *hint)
+{
+	if (!vm->everWith) {
+		const As3Dict *d = vm->scope;
+		uint32_t h = *hint & 0xFFFFu;
+		if (!d->weakKeys && h < d->length && d->keys[h] != NULL &&
+				(d->keys[h] == name || strcmp(d->keys[h], name) == 0)) {
+			return d->values[h];
+		}
+		/* the high half is the slot in _global (Math, Object, Array...), after the scope's prototypes */
+		d = vm->global;
+		h = *hint >> 16;
+		if (!d->weakKeys && h < d->length && d->keys[h] != NULL &&
+				(d->keys[h] == name || strcmp(d->keys[h], name) == 0)) {
+			return d->values[h];
+		}
+	}
+	return Avm1_getVarPlainSlow(vm, name, hint);
+}
+static inline Any Avm1_getMemberPlain(Any object, const char *name, uint32_t *hint)
+{
+	if (object.tag == ANY_T_OBJ) {
+		const As3Object *o = object.u.p;
+		if (o->klass == &As3Dict_class) {
+			const As3Dict *d = (const As3Dict *)o;
+			uint32_t h = *hint & 0xFFFFu;
+			if (!d->weakKeys && h < d->length && d->keys[h] != NULL &&
+					(d->keys[h] == name || strcmp(d->keys[h], name) == 0)) {
+				return d->values[h];
+			}
+		} else if (as3_is_list_class(o->klass) && name[0] == 'l' && strcmp(name, "length") == 0) {
+			return any_num(((const As3List *)o)->length);
+		}
+	}
+	return Avm1_getMemberPlainSlow(object, name, hint);
+}
+static inline void Avm1_setVarPlain(Avm1 *vm, const char *name, Any value, uint32_t *hint)
+{
+	if (!vm->everWith && !avm1_everXml && name[0] != 'o' && name[0] != '_') {
+		As3Dict *d = vm->scope;
+		uint32_t i = *hint;
+		if (!d->weakKeys && i < d->length && d->keys[i] != NULL &&
+				(d->keys[i] == name || strcmp(d->keys[i], name) == 0)) {
+			AS3_STORE_WB_ANY(d->values[i], value);
+			return;
+		}
+	}
+	Avm1_setVarPlainSlow(vm, name, value, hint);
+}
+static inline void Avm1_setMemberPlain(Any object, const char *name, Any value, uint32_t *hint)
+{
+	if (!avm1_everXml && name[0] != 'o' && name[0] != '_' && object.tag == ANY_T_OBJ &&
+			((const As3Object *)object.u.p)->klass == &As3Dict_class) {
+		As3Dict *d = object.u.p;
+		uint32_t s = *hint;
+		if (!d->weakKeys && s < d->length && d->keys[s] != NULL &&
+				(d->keys[s] == name || strcmp(d->keys[s], name) == 0)) {
+			AS3_STORE_WB_ANY(d->values[s], value);
+			return;
+		}
+	}
+	Avm1_setMemberPlainSlow(object, name, value, hint);
+}
+/* Math.abs/random/... : the Math class is compared by pointer and the method name by its first letter */
+static inline bool avm1_call_math(const char *name, int argc, const Any *args, Any *out)
+{
+	switch (name[0]) {
+	case 'a':
+		if (strcmp(name, "abs") == 0) {
+			*out = any_num(fabs(argc > 0 ? any_to_num(args[0]) : NAN));
+			return true;
+		}
+		if (strcmp(name, "atan2") == 0) {
+			*out = any_num(atan2(argc > 0 ? any_to_num(args[0]) : NAN, argc > 1 ? any_to_num(args[1]) : NAN));
+			return true;
+		}
+		break;
+	case 'c':
+		if (strcmp(name, "ceil") == 0) {
+			*out = any_num(ceil(argc > 0 ? any_to_num(args[0]) : NAN));
+			return true;
+		}
+		if (strcmp(name, "cos") == 0) {
+			*out = any_num(cos(argc > 0 ? any_to_num(args[0]) : NAN));
+			return true;
+		}
+		break;
+	case 'e':
+		if (strcmp(name, "exp") == 0) {
+			*out = any_num(exp(argc > 0 ? any_to_num(args[0]) : NAN));
+			return true;
+		}
+		break;
+	case 'f':
+		if (strcmp(name, "floor") == 0) {
+			*out = any_num(as3_floor(argc > 0 ? any_to_num(args[0]) : NAN));
+			return true;
+		}
+		break;
+	case 'l':
+		if (strcmp(name, "log") == 0) {
+			*out = any_num(log(argc > 0 ? any_to_num(args[0]) : NAN));
+			return true;
+		}
+		break;
+	case 'm':
+		if (strcmp(name, "min") == 0) {
+			*out = any_num(Math_min(argc > 0 ? any_to_num(args[0]) : NAN, argc > 1 ? any_to_num(args[1]) : NAN));
+			return true;
+		}
+		if (strcmp(name, "max") == 0) {
+			*out = any_num(Math_max(argc > 0 ? any_to_num(args[0]) : NAN, argc > 1 ? any_to_num(args[1]) : NAN));
+			return true;
+		}
+		break;
+	case 'p':
+		if (strcmp(name, "pow") == 0) {
+			*out = any_num(Math_pow(argc > 0 ? any_to_num(args[0]) : NAN, argc > 1 ? any_to_num(args[1]) : NAN));
+			return true;
+		}
+		break;
+	case 'r':
+		if (strcmp(name, "random") == 0) {
+			*out = any_num(Math_random());
+			return true;
+		}
+		if (strcmp(name, "round") == 0) {
+			*out = any_num(Math_round(argc > 0 ? any_to_num(args[0]) : NAN));
+			return true;
+		}
+		break;
+	case 's':
+		if (strcmp(name, "sqrt") == 0) {
+			*out = any_num(sqrt(argc > 0 ? any_to_num(args[0]) : NAN));
+			return true;
+		}
+		if (strcmp(name, "sin") == 0) {
+			*out = any_num(sin(argc > 0 ? any_to_num(args[0]) : NAN));
+			return true;
+		}
+		break;
+	case 't':
+		if (strcmp(name, "tan") == 0) {
+			*out = any_num(tan(argc > 0 ? any_to_num(args[0]) : NAN));
+			return true;
+		}
+		break;
+	}
+	return false;
+}
+static inline bool Avm1_callMethodPlain(Avm1 *vm, Any object, const char *name, int argc, const Any *args, Any *out, uint32_t *hint)
+{
+	if (object.tag == ANY_T_CLASS && object.u.p == vm->mathClass && avm1_call_math(name, argc, args, out)) {
+		return true;
+	}
+	return Avm1_callMethodPlainSlow(vm, object, name, argc, args, out, hint);
+}
 bool Avm1_callFunctionArgs(Avm1 *vm, const char *name, int argc, const Any *args, Any *out);
 bool Avm1_newObjectArgs(Avm1 *vm, const char *name, int argc, const Any *args, Any *out);
 bool Avm1_newMethodArgs(Avm1 *vm, Any receiver, Any method, int argc, const Any *args, Any *out);
@@ -176,6 +409,9 @@ Any Avm1_defineFunc(Avm1 *vm, const Avm1FuncDef *def);
 void Avm1_setConstPool(Avm1 *vm, uint32_t poolId, const char *const *strings, int count);
 void Avm1_push(Avm1 *vm, Any v);
 void Avm1_setTarget(Avm1 *vm, Any *targetClip, As3Dict *baseScope, Any target);
+/* ActionWith's scope, for the AOT bodies: enter returns the scope to give back to leave */
+As3Dict *Avm1_withEnter(Avm1 *vm, Any object);
+void Avm1_withLeave(Avm1 *vm, As3Dict *saved);
 void Avm1_gotoFrame(Avm1 *vm, Any targetClip, int frame, bool play);
 void Avm1_gotoLabel(Avm1 *vm, Any targetClip, const char *label);
 void Avm1_gotoFrame2(Avm1 *vm, Any targetClip, Any arg, bool play, int bias);
@@ -191,6 +427,7 @@ Any Avm1_typeOf(Any v);
 void Avm1_enumerate2(Avm1 *vm, Any object);
 void Avm1_removeSprite(Avm1 *vm, Any targetClip, Any target);
 void Avm1_getURL(Avm1 *vm, const char *url, const char *target);
+void Avm1_getURL2(Avm1 *vm, Any url, Any target, int flags); /* loadMovie(url, target), loadMovieNum(url, 0) too: avm1_load.inc */
 Any Avm1_random(Any maxVal);
 Any Avm1_bitOp(int op, Any a, Any b);
 const char *Avm1_nameOf(Any v);
@@ -244,7 +481,11 @@ static inline Any Avm1_constant(Avm1 *vm, unsigned index)
 	return vm->constantPool && index < vm->constantPool->length ? LIST_AT(vm->constantPool, index) : ANY_UNDEF;
 }
 
+/* a function of the program's own that a movie can call or keep as a value */
+Any Avm1_nativeFunction(const char *name, Any (*fn)(Avm1 *vm, Any thisArg, int argc, const Any *args));
 Avm1 *Avm1_new(void);
+/* the clip of the running action block was removed (its remaining actions do not run) */
+bool Avm1_blockGone(const Avm1 *vm);
 /* runs one action block to its end. false: an opcode not translated yet
    (the stack is as far as it got), or too many steps. */
 bool Avm1_run(Avm1 *vm, const unsigned char *code, uint32_t length);
@@ -265,13 +506,10 @@ typedef struct Avm1Event {
 	uint32_t length;
 } Avm1Event;
 
-typedef struct Avm1Filter {
-	uint8_t kind; /* 0: DropShadow, 1: Blur, 2: Glow, 3: Bevel, 6: ColorMatrix */
-	uint32_t color;
-	uint32_t color2;
-	float p[8];
-	const float *matrix;
-	uint8_t flags;
+typedef struct Avm1Filter { /* tools/avm1/swf.py Filter; flash.filters.SwfFilter makes the object */
+	uint8_t kind, quality, flags;
+	uint8_t colors, numbers; /* how many of each are in v: the colours first, three values each (RGB, alpha, ratio) */
+	const float *v;
 } Avm1Filter;
 
 typedef struct Avm1Place {
@@ -293,12 +531,20 @@ typedef struct Avm1Place {
 	const Avm1Filter *filters;
 	int filterCount;
 	uint16_t pictureId; /* sampled morph pose, zero for ordinary placements */
+	const float *cxform; /* NULL, or 8 CXFORMWITHALPHA terms [r,g,b,a mult, r,g,b,a add] when the RGB/alpha-offset
+	                        terms matter (the alpha multiplier alone is already alphaPlusOne) */
 } Avm1Place;
+#define AVM1_AHEAD 50
+#define AVM1_TOLD 500
+#define AVM1_IDS 65536
 typedef struct Avm1SoundEvent {
 	int frame;
 	int id;
 	uint8_t flags; /* bit 0: SyncStop, bit 1: SyncNoMultiple */
 	uint16_t loops;
+	/* the tag's volume envelope: rows of [44100ths of a second since the start, left, right], 32768 a full channel; NULL: none */
+	const uint32_t (*levels)[3];
+	int levelCount;
 } Avm1SoundEvent;
 
 typedef struct Avm1ClipData {
@@ -350,8 +596,39 @@ void Avm1Movie_setSymbols(Avm1 *vm, const Avm1Symbol *symbols, int count);
 void Avm1Movie_setButtons(Avm1 *vm, const Avm1ButtonData *buttons, int count);
 /* DefineEditText variable bindings */
 void Avm1Movie_setTextVars(Avm1 *vm, const Avm1TextVar *vars, int count);
+/* A SWF the game loads (port.json "translated": {"movies"}; tools/avm1/avm1c.py --load writes one of these for each). Its character
+   ids are its own; its pictures are number * 65536 + the id for Avm1.picture (SwfTimeline.MOVIE) */
+typedef struct Avm1Load {
+	const char *url;
+	const char *folder; /* its timeline, pictures and sounds among the game's files */
+	int number;
+	const Avm1ClipData *clips;
+	int clipCount;
+	const Avm1Symbol *symbols;
+	int symbolCount;
+	const Avm1ButtonData *buttons;
+	int buttonCount;
+	const Avm1TextVar *textVars;
+	int textVarCount;
+	uint32_t bytes;
+} Avm1Load;
+void Avm1Movie_setLoads(Avm1 *vm, const Avm1Load *const *loads, int count);
 /* one frame of the root clip (and its children) */
 void Avm1Movie_mouse(Avm1 *vm, Any clip, bool down);
+/* a key went down or up: on(keyPress), onClipEvent(keyDown), the listeners of Key. charCode: 0 when it writes nothing */
+void Avm1Movie_key(Avm1 *vm, Any root, uint32_t keyCode, uint32_t charCode, bool down);
+/* what Stage.width and Stage.height say */
+void Avm1_setStage(Avm1 *vm, int width, int height);
+/* the mouse goes to buttons and to clips with a mouse handler only (DisplayObjectContainer.takesMouse); off: to any picture, as in AS3 */
+void Avm1Movie_ownMouse(bool on);
+/* the button came up where nothing is: the clip it went down on gets onReleaseOutside */
+void Avm1Movie_mouseOutside(Avm1 *vm);
+/* for writing a play (platform/host/movieplay.c): the first shown clip whose path ends with this name, or undefined */
+Any Avm1Movie_find(Any root, const char *name);
+/* a point of the stage where the mouse would go to this clip now; false: there is none (hidden, covered, no button) */
+bool Avm1Movie_pointOn(Any root, Any clip, Number *x, Number *y);
+/* diagnosis: calls `found` for every visible clip that takes the mouse, with its path and its box on the stage */
+void Avm1Movie_buttons(Any root, void (*found)(const char *path, const char *text, Number x, Number y, Number w, Number h));
 bool Avm1Movie_advance(Avm1 *vm, Any movie);
 
 /* the movie, generated (tools/avm1/avm1c.py; avm1_program: tools/as2c/emit_avm1_body.py). Declared here so that the
@@ -366,5 +643,7 @@ extern const Avm1Program avm1_program;
 extern const double avm1_movieRate;
 extern const int avm1_swfVersion;
 extern const int32_t avm1_bgColor;
+extern const Avm1Load *const avm1_loads[]; /* (tools/port.py avm1_loads) */
+extern const int avm1_loadCount;
 
 #endif

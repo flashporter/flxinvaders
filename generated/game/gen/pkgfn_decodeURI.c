@@ -15,13 +15,19 @@ pkgfn_decodeURI *pkgfn_decodeURI_new(void)
 	return self;
 }
 
+/* the top-level function's signature in Flash (avmplus actionscript.lang.as: uri:String="undefined"); a */
+/* null String (from undefined or null: coerce_s) is read as "null" (Toplevel::decodeURI: if (!uri) uri = */
+/* core->knull; T_UriNull) */
 void pkgfn_decodeURI_ctor(pkgfn_decodeURI *self)
 {
 }
 
+/* the top-level function's signature in Flash (avmplus actionscript.lang.as: uri:String="undefined"); a */
+/* null String (from undefined or null: coerce_s) is read as "null" (Toplevel::decodeURI: if (!uri) uri = */
+/* core->knull; T_UriNull) */
 const char *pkgfn_decodeURI_call(const char *uri)
 {
-	return URICodec_decode(uri, ";/?:@&=+$,#");
+	return URICodec_decode(((uri == NULL) ? "null" : uri), ";/?:@&=+$,#");
 	return NULL;
 }
 

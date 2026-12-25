@@ -8,6 +8,7 @@ const As3Class Context3DProgramType_class = {
 	"Context3DProgramType", NULL, (void *(*)(void))Context3DProgramType_new,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "flash.display3D::Context3DProgramType",
 };
 
 Context3DProgramType *Context3DProgramType_new(void)

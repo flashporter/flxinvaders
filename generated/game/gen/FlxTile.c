@@ -34,6 +34,7 @@ const As3Class FlxTile_class = {
 	.gvt = &FlxTile_gvt,
 	.gcRefs = FlxTile_gcRefs,
 	.gcRefCount = 13,
+	.qualified = "org.flixel.system::FlxTile",
 };
 
 FlxTile *FlxTile_new(FlxTilemap *Tilemap, uint32_t Index, Number Width, Number Height, bool Visible, uint32_t AllowCollisions)

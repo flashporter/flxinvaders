@@ -31,6 +31,8 @@
 #include "flash_port.h"
 #include "../../as3/as3rt.h"
 #include "../../flash/media.h"
+#include "../../flash/sound_backend.h"
+#include "../../flash/readahead.h"
 #include "../common/script.h"
 #include "../3ds/screen3ds.h"
 #include "../3ds/gpu3ds.h"
@@ -79,7 +81,15 @@ u32 __ctru_linear_heap_size = PORT_LINEAR_HEAP_KB * 1024;
 #define PORT_SMALL_LINEAR_HEAP_KB (12 * 1024)
 #endif
 /* PORT_CFLAGS=-DPORT_SIM_LEFT_KB=56328: the heaps as if only that much were left for them (the 64 MB region of a real
-   console; Azahar always gives 124 MB), to try the small region in the emulator */
+   console; Azahar always gives 124 MB), to try the small region in the emulator. The number can also be written into the
+   .3dsx, behind the mark: tools/azahar/azahar_farm.py does it, so both memories are tried with one build. 0: no limit */
+#ifndef PORT_SIM_LEFT_KB
+#define PORT_SIM_LEFT_KB 0
+#endif
+static const volatile struct {
+	char mark[16];
+	u32 kb;
+} simLeft __attribute__((used)) = {"FP_SIM_LEFT_KB=", PORT_SIM_LEFT_KB};
 extern u32 __ctru_heap_size;
 void __real___system_allocateHeaps(void);
 void __wrap___system_allocateHeaps(void)
@@ -92,19 +102,18 @@ void __wrap___system_allocateHeaps(void)
 			R_SUCCEEDED(svcGetResourceLimitCurrentValues(&used, limits, &type, 1))) {
 			const u32 place = 94u << 20; /* a little under it: 94.1 MB were given on the console (Anodyne) */
 			u32 left = (u32)(most - used) & ~0xfffu;
-#ifdef PORT_SIM_LEFT_KB
-			if (left > (u32)PORT_SIM_LEFT_KB * 1024u) {
-				left = (u32)PORT_SIM_LEFT_KB * 1024u;
+			const u32 only = simLeft.kb * 1024u;
+			if (only != 0 && left > only) {
+				left = only;
 			}
-#endif
 			if (left > place && left - place > __ctru_linear_heap_size) {
 				__ctru_linear_heap_size = left - place;
 			} else if (left < (64u << 20) && __ctru_linear_heap_size > PORT_SMALL_LINEAR_HEAP_KB * 1024u) {
 				__ctru_linear_heap_size = PORT_SMALL_LINEAR_HEAP_KB * 1024u;
 			}
-#ifdef PORT_SIM_LEFT_KB
-			__ctru_heap_size = left - __ctru_linear_heap_size; /* libctru would give the heap all the rest */
-#endif
+			if (only != 0) {
+				__ctru_heap_size = left - __ctru_linear_heap_size; /* libctru would give the heap all the rest */
+			}
 		}
 		svcCloseHandle(limits);
 	}
@@ -368,6 +377,26 @@ static void heap_map(void)
 	}
 }
 
+/* where the program was: the words on the stack that look like return addresses into the code
+   (arm-none-eabi-addr2line -f -e build/translated/3ds/<name>.elf <addresses>). From the caller's frame on: the own one
+   holds what older calls left there, and the first 36 words were all of printf (Samorost 1, 2026-12-22) */
+static __attribute__((noinline)) void stack_report(void)
+{
+	static char calls[1500];
+	int n = snprintf(calls, sizeof calls, "stack:");
+	const u32 *sp = (const u32 *)__builtin_frame_address(0);
+	extern char __exidx_end[]; /* the end of the code (3dsx.ld) */
+	int found = 0;
+	for (int i = 0; i < 4096 && found < 150 && n < (int)sizeof calls - 12; i++) {
+		u32 v = sp[i];
+		if (v >= 0x00100000u && v < (u32)(uintptr_t)__exidx_end && (v & 1u) == 0) {
+			n += snprintf(calls + n, sizeof calls - (size_t)n, " %08lx", (unsigned long)v);
+			found++;
+		}
+	}
+	note(calls);
+}
+
 static void heap_report(void)
 {
 	static int told;
@@ -384,22 +413,18 @@ static void heap_report(void)
 		(unsigned long)(as3_gc_region_bytes() / 1024));
 	note(line);
 	heap_map();
-	/* where the program was: the words on the stack that look like return addresses into the code
-	   (arm-none-eabi-addr2line -f -e build/translated/3ds/<name>.elf <addresses>) */
-	char calls[600];
-	int n = snprintf(calls, sizeof calls, "stack:");
-	volatile u32 here = 0;
-	const u32 *sp = (const u32 *)&here;
-	extern char __exidx_end[]; /* the end of the code (3dsx.ld) */
-	int found = 0;
-	for (int i = 0; i < 2048 && found < 48 && n < (int)sizeof calls - 12; i++) {
-		u32 v = sp[i];
-		if (v >= 0x00100000u && v < (u32)(uintptr_t)__exidx_end && (v & 1u) == 0) {
-			n += snprintf(calls + n, sizeof calls - (size_t)n, " %08lx", (unsigned long)v);
-			found++;
-		}
+	Bitmap_report(note);
+	stack_report();
+}
+
+/* newlib's malloc lock (as3.h as3_gc_malloc_lock): its sbrk calls run with it */
+static void malloc_lock(bool take)
+{
+	if (take) {
+		__malloc_lock(_REENT);
+	} else {
+		__malloc_unlock(_REENT);
 	}
-	note(calls);
 }
 
 /* where malloc's memory ends now (the two-ended heap, as3.h as3_gc_heap_region) */
@@ -410,12 +435,38 @@ static char *malloc_end(void)
 
 /* the linear memory as the huge blocks' place (as3.h). What textures and sounds may still want stays free */
 #define LINEAR_LEFT_MIN ((size_t)8 << 20)
+/* a block this small is asked for only when the heap is full of small holes: less has to stay free. Each one stopped the game
+   for a collection that found nothing, 100 times 160 ms (Super Mario 63, Azahar, 2026-12-22) */
+#define LINEAR_SMALL_BLOCK ((size_t)128 << 10)
+#define LINEAR_LEFT_SMALL ((size_t)2 << 20)
+#ifdef PORT_LINEAR_CHECK
+void LinearCheck_all(const char *when, uint32_t by);
+void LinearCheck_huge(const void *p);
+void LinearCheck_byCollector(void);
+#define HUGE_MADE(p) LinearCheck_huge(p)
+#else
+#define HUGE_MADE(p) ((void)0)
+#endif
+#include "platform/common/never_full.h"
+static void *vram_a_align(size_t size, size_t align)
+{
+	return vramMemAlignAt(size, align, VRAM_ALLOC_A);
+}
+
 static void *huge_alloc(size_t bytes, size_t back, bool last)
 {
 	if (!last) {
-		return linearSpaceFree() + back >= bytes + LINEAR_LEFT_MIN ? linearAlloc(bytes) : NULL;
+		size_t left = bytes < LINEAR_SMALL_BLOCK ? LINEAR_LEFT_SMALL : LINEAR_LEFT_MIN;
+		void *early = linearSpaceFree() + back >= bytes + left ? linearAlloc(bytes) : NULL;
+		HUGE_MADE(early);
+		return early;
 	}
 	void *p = Gpu3ds_linearAlloc(bytes);
+	HUGE_MADE(p);
+	static int said;
+	if (p != NULL && said++ >= 20) {
+		return p;
+	}
 	char line[120];
 	snprintf(line, sizeof line, "a block of %lu KB found no room in the heap: %s", (unsigned long)(bytes / 1024),
 		p != NULL ? "in linear memory" : "nor in linear memory");
@@ -423,10 +474,91 @@ static void *huge_alloc(size_t bytes, size_t back, bool last)
 	return p;
 }
 
+/* A BLOCK MADE OF THE HEAP'S HOLES (platform/common/joined.h; as3.h as3_gc_joined_alloc) */
+#include "platform/common/joined.h"
+#define JOINED_LEFT_MIN ((size_t)3 << 20) /* so much stays free, or a collection comes first */
+static bool pages_unmap(uintptr_t at, size_t bytes)
+{
+	u32 out = 0;
+	return R_SUCCEEDED(svcControlMemory(&out, (u32)at, 0, (u32)bytes, MEMOP_FREE, (MemPerm)0));
+}
+
+static bool pages_map(uintptr_t at, size_t bytes)
+{
+	u32 out = 0;
+	return R_SUCCEEDED(svcControlMemory(&out, (u32)at, 0, (u32)bytes, MEMOP_ALLOC, (MemPerm)(MEMPERM_READ | MEMPERM_WRITE)));
+}
+
+static uint64_t clock_us(void);
+static uint32_t free_memory_kb(void);
+static void joined_begin(void)
+{
+	extern u32 __ctru_heap;
+	/* (no probe: nothing here goes over the end of a page with one instruction any more: as3/words.h for our code, platform/common/handles.h
+	   for the C library's. The probe turned joined blocks off in Azahar, and Battle Panic ended there with 7 MB free, 2026-12-24) */
+	/* from the end of the heap to a little under the main thread's stack (the end of the system's heap addresses, 0x10000000) */
+	joined.sys = (JoinedSystem){malloc, free, pages_unmap, pages_map, (__ctru_heap + __ctru_heap_size + 0x1fffu) & ~(uintptr_t)0xfffu, 0x0fe00000u, NULL};
+	if (joined.sys.from >= joined.sys.to) {
+		joined.off = true;
+	} else {
+		(void)Joined_probe(); /* (said in main, when there is a runtime.log) */
+	}
+}
+
+static void *joined_alloc(size_t bytes, bool last)
+{
+	/* the count looks at every hole of the heap, 8 % of the opening of Battle Panic's level: not again while the last one less all that was
+	   made since leaves enough (2026-12-24) */
+	static size_t counted, at;
+	const size_t made = as3_gc_sinceLast >= at ? as3_gc_sinceLast - at : SIZE_MAX;
+	if (!last && (made >= counted || counted - made < bytes + JOINED_LEFT_MIN)) {
+		counted = (size_t)free_memory_kb() * 1024, at = as3_gc_sinceLast;
+		if (counted < bytes + JOINED_LEFT_MIN) {
+			return NULL;
+		}
+	}
+	bool off = joined.off;
+	uint64_t began = clock_us();
+	void *p = Joined_alloc(bytes, AS3_GC_JOINED_ALIGN);
+	static int said;
+	if (joined.off != off) {
+		note("the system gave no pages for a block of the heap's holes: not asked again");
+	} else if (p != NULL && said < 20) {
+		said++;
+		char line[120];
+		snprintf(line, sizeof line, "a block of %lu KB was made of the heap's holes (%lu us, %lu KB in such blocks now)", (unsigned long)(bytes / 1024),
+			(unsigned long)(clock_us() - began), (unsigned long)(joined.held / 1024));
+		note(line);
+	}
+	return p;
+}
+
 static bool in_linear(const void *p)
 {
 	extern u32 __ctru_linear_heap, __ctru_linear_heap_size;
 	return (u32)(uintptr_t)p - __ctru_linear_heap < __ctru_linear_heap_size;
+}
+
+/* the two places outside malloc: linear memory and the joined blocks */
+static bool spare_has(const void *p)
+{
+	return in_linear(p) || Joined_has(p);
+}
+
+static void spare_free(void *p)
+{
+	if (Joined_has(p)) {
+		const bool off = joined.off;
+		Joined_free(p);
+		if (joined.off != off) {
+			note("the system did not take or give back the pages of a block of the heap's holes: some memory is lost, no more such blocks");
+		}
+	} else {
+#ifdef PORT_LINEAR_CHECK
+		LinearCheck_byCollector();
+#endif
+		linearFree(p);
+	}
 }
 
 static uint32_t free_memory_kb(void)
@@ -440,6 +572,7 @@ static uint32_t free_memory_kb(void)
 /* the program's global variables for the memory collector: .data starts on the 4 KB page after
    .ARM.exidx and .bss ends at __bss_end__ (devkitARM 3dsx.ld) */
 extern char __exidx_end[], __bss_end__[];
+extern char __start_as3plain[], __stop_as3plain[]; /* (the linker makes these names for a section called as3plain) */
 static uint64_t clock_us(void)
 {
 	/* a multiply, not a 64-bit division (3 % of Level Up!'s frame in __aeabi_uldivmod) */
@@ -497,7 +630,7 @@ static uint32_t read_buttons(void)
 /* a crash (data abort, prefetch abort, undefined instruction) is written to runtime.log with the
    program counter and the return address: arm-none-eabi-addr2line -f -e build/translated/3ds/<name>.elf
    <pc> <lr> names the function. The handler runs on its own stack (a stack overflow is one cause). */
-static u8 crashStack[16 * 1024] __attribute__((aligned(8)));
+static AS3_PLAIN u8 crashStack[16 * 1024] __attribute__((aligned(8)));
 
 /* crash.txt, opened at the start through the FS service itself: the handler writes there first. Its
    fprintf / fclose of runtime.log go through newlib, which may be what broke: Snailiad's crash
@@ -646,7 +779,21 @@ static u64 end_frame(u32 begunAt)
 /* a screen's target in the bank of video memory where it does not take the room of a large canvas (gpu.c) */
 static C3D_RenderTarget *screen_new(gfxScreen_t screen, gfx3dSide_t side)
 {
-	void *hold = Gpu3ds_vramSteer(240 * (screen == GFX_TOP ? 400 : 320) * 4);
+	const size_t bytes = 240 * (screen == GFX_TOP ? 400 : 320) * 4;
+	if (side == GFX_LEFT) { /* at the start, with all of video memory free */
+		void *holds[2];
+		Gpu3ds_vramAtEnd(bytes, holds);
+		C3D_RenderTarget *last = Screen3ds_target(screen, side);
+		for (int i = 0; i < 2; i++) {
+			if (holds[i] != NULL) {
+				vramFree(holds[i]);
+			}
+		}
+		if (last != NULL) {
+			return last;
+		}
+	}
+	void *hold = Gpu3ds_vramSteer(bytes);
 	C3D_RenderTarget *t = Screen3ds_target(screen, side);
 	if (hold != NULL) {
 		vramFree(hold);
@@ -754,26 +901,32 @@ int main(void)
 	{
 		uintptr_t data = ((uintptr_t)__exidx_end + 0xfffu) & ~(uintptr_t)0xfffu;
 		as3_gc_add_root((const void *)data, (size_t)((uintptr_t)__bss_end__ - data));
-		as3_gc_skip_root(crashStack, sizeof crashStack); /* the exception handler's: no block */
+		as3_gc_skip_root(__start_as3plain, (size_t)(__stop_as3plain - __start_as3plain)); /* AS3_PLAIN (the linker may put it between them) */
 	}
 	as3_gc_now_ms = gc_clock_ms;
 	as3_gc_now_us = clock_us;
 	as3_gc_free_kb = free_memory_kb;
 	as3_gc_oom_hook = heap_report;
+	as3_gc_stackHook = stack_report;
 	/* the image cache (flash.h Embed_cacheBytes, 6 MB): kept until memory runs out, a seventh of the heap of a 64 MB
 	   console (~44 MB). A third of it there (2026-12-11) */
 	if (__ctru_heap_size < (64u << 20)) {
 		Embed_cacheBytes = (size_t)2u << 20;
 	}
 	as3_gc_spare_alloc = huge_alloc; /* as3.h: the place of the huge blocks */
-	as3_gc_spare_free = linearFree;
-	as3_gc_spare_has = in_linear;
+	as3_gc_spare_free = spare_free;
+	as3_gc_spare_has = spare_has;
+	joined_begin();
+	as3_gc_joined_alloc = joined_alloc;
 	/* the two-ended heap (as3.h): the pool's superblocks from the top of the heap down, malloc below them;
 	   newlib's sbrk reads fake_heap_end at every call, so the line moves with the pool */
+	as3_gc_malloc_lock = malloc_lock;
 	as3_gc_heap_region(fake_heap_end, &fake_heap_end, malloc_end);
 	Flash_profClock = clock_us;
 	Flash_partsClock = clock_us; /* runtime.log "game parts": four clock reads a frame */
 
+	NeverFull_hold(linearMemAlign); /* before anything else takes some */
+	NeverFull_hold(vram_a_align);
 	gfxInitDefault();
 	osSetSpeedupEnable(true); /* New 3DS: 804 MHz + L2 cache */
 	mkdir("sdmc:/3ds", 0777);
@@ -783,6 +936,7 @@ int main(void)
 		gfxExit();
 		return 1;
 	}
+	aheadInit(); /* the workers read the pictures a SWF's timeline tells ahead (flash/readahead.c) */
 	C3D_Init(C3D_DEFAULT_CMDBUF_SIZE);
 	C2D_Init(GPU3DS_MAX_OBJECTS);
 	C2D_Prepare();
@@ -810,6 +964,7 @@ int main(void)
 	As3_dataRoot = PORT_DATA_ROOT;
 
 	bool autotest = Script_load(PORT_DATA_ROOT "/autotest.txt") >= 0;
+	SoundBackend_byGameClock = autotest;
 	if (autotest) {
 		read_dump_settings();
 	}
@@ -830,6 +985,9 @@ int main(void)
 
 	PlayLog_line("# game built " __DATE__ " " __TIME__); /* (a replay on another build may go another way) */
 	rlog = AsyncLog_open(PORT_DATA_ROOT "/runtime.log", 64 * 1024);
+	if (joined.off) {
+		note("pages cannot change places here (an emulator: platform/common/joined.h Joined_probe): no blocks of the heap's holes");
+	}
 	AsyncLog_onStuck(6, stuck);
 	saves_start();
 	signal(SIGABRT, on_abort);
@@ -901,11 +1059,15 @@ int main(void)
 	u32 begunAt = 0; /* the screen's picture count when the GPU frame began (end_frame) */
 	double period = 1000.0 / Flash_frameRate(); /* stage.frameRate, read again every frame */
 	u64 lastGameMs = 0; /* the game's time in the last frame (Embed_readAhead below) */
-	double due = 0, clockMs = 0;
+	double due = 0, clockMs = 0, hold = 0; /* hold: ms that a loop of the program waited in the last frame (as3_waitedTake) */
 	u64 last = osGetTime(), statStart = last;
 	u64 gameSum = 0, renderSum = 0, gameMax = 0;
 	uint32_t frames = 0, loops = 0, dumpPending = 0, frozenFrames = 0;
 	bool dumpPendingSet = false;
+	/* THE TIME OF THE PICTURES A TEST SAVES (dump_every) IS NOT THE GAME'S: it is taken out of the frame rate and the frame times.
+	   Infectonator's 89 pictures took 380 s, and its play read as 68 % of the speed (Azahar, 2026-12-23) */
+	u64 dumpMs = 0;
+	uint32_t dumpedFrame = 0xffffffffu;
 	bool recorded = false; /* GPU path: a frame was recorded and not played yet */
 	u64 playSum = 0;
 	u64 lastPlayMs = 0; /* the GPU play of the last loop (slow frame lines) */
@@ -916,8 +1078,10 @@ int main(void)
 	u64 playUpload = 0;    /* bytes of CPU pixels uploaded to textures */
 
 	while (aptMainLoop()) {
+		aheadTick();
 		if (appWasAway && !autotest) {
 			appWasAway = false;
+			Gpu_sceneForget();
 			u64 wake = osGetTime();
 			As3_dateStart = (int64_t)(wake - 2208988800000ULL) - As3_fixedClockMs; /* the time of day went on */
 			u64 activate = svcGetSystemTick();
@@ -935,6 +1099,7 @@ int main(void)
 		}
 		AsyncLog_alive(frames);
 		if (dumpPendingSet) {
+			u64 dumpStart = osGetTime();
 			gspWaitForVBlank();
 			char path[96];
 			snprintf(path, sizeof path, PORT_DATA_ROOT "/seq_top_%05lu.bmp", (unsigned long)dumpPending);
@@ -942,6 +1107,9 @@ int main(void)
 			snprintf(path, sizeof path, PORT_DATA_ROOT "/seq_bottom_%05lu.bmp", (unsigned long)dumpPending);
 			Screen3ds_dump(GFX_BOTTOM, GFX_LEFT, path);
 			dumpPendingSet = false;
+			dumpMs = osGetTime() - dumpStart;
+			statStart += dumpMs;
+			dumpedFrame = frames; /* the frame made now: the card is still writing, and its first file or sound waits for it */
 		}
 		hidScanInput();
 		{
@@ -955,11 +1123,19 @@ int main(void)
 			if (autotest && Script_slider >= 0) {
 				slider = Script_slider; /* autotest "slider V": the same run with the 3D picture at V (0 = off) */
 			}
-			if (Stereo_wanted && topRight == NULL && Flash_gpu && Gpu3ds_vramRoom(240 * 400 * 4)) {
-				topRight = screen_new(GFX_TOP, GFX_RIGHT);
+			if (Stereo_wanted && topRight == NULL && Flash_gpu) {
+				static bool told;
+				if (Gpu3ds_vramRoom(240 * 400 * 4)) {
+					topRight = screen_new(GFX_TOP, GFX_RIGHT);
+				}
+				if (topRight == NULL && !told) {
+					told = true;
+					Port_note("no video memory for the right eye: no 3D (a game that sets Stereo_wanted at its start has it)");
+				}
 			}
 			bool on = Stereo_wanted && topRight != NULL && slider > 0.01f;
-			Stereo_maxShift = on ? (int32_t)(slider * STEREO_MAX_SHIFT + 0.5f) : 0;
+			slider *= Port_stereoStrength; /* PortHooks_stereoStrength: the whole effect is reached earlier, never more than it */
+			Stereo_maxShift = on ? (int32_t)((slider < 1 ? slider : 1) * STEREO_MAX_SHIFT + 0.5f) : 0;
 			if (on != Port_stereo) {
 				gfxSet3D(on);
 			}
@@ -999,16 +1175,22 @@ int main(void)
 		period = 1000.0 / Flash_frameRate();
 		bool frozen = autotest && Script_freeze != 0 && frames > Script_freeze;
 		bool run;
+		const int32_t waited = as3_waitedTake();
+		hold = hold + waited > elapsed ? hold + waited - elapsed : 0; /* (the frame's own time is part of the wait) */
+		if (Flash_game.frameClock || (autotest && !Script_realtime)) {
+			clockMs += waited; /* (else it is the real clock, which goes on by itself) */
+		}
 		if (autotest && !Script_realtime) {
 			run = !frozen; /* one Flash frame per screen frame: the same frames as the PC runner */
 		} else if (frozen) {
 			run = false;
 			due = 0;
 		} else {
-			clockMs += elapsed;
+			clockMs += Flash_game.frameClock ? 0 : elapsed;
 			due += elapsed;
-			run = due >= period - 1;
+			run = due >= period - 1 && hold < 1;
 			if (run) {
+				clockMs += Flash_game.frameClock ? period : 0;
 				due = due - period > period ? period : (due - period < 0 ? 0 : due - period);
 			}
 		}
@@ -1137,6 +1319,9 @@ int main(void)
 					}
 					Gpu_wantCollect = false;
 				}
+#ifdef PORT_LINEAR_CHECK
+				LinearCheck_all("between two frames", 0);
+#endif
 				as3_gc_safe_point();
 				BitmapData_packIdle(); /* flash.h: the last list was played, its pixels are not needed now */
 			}
@@ -1239,6 +1424,13 @@ int main(void)
 					slowLines = 0;
 				}
 				u64 took = lastStart != 0 && tSafe > lastStart ? tSafe - lastStart : 0; /* (the clock can go back) */
+				if (dumpMs != 0) { /* the frame before the picture */
+					took = took > dumpMs ? took - dumpMs : 0;
+					dumpMs = 0;
+				} else if (lastFrame == dumpedFrame && took > (u64)period) { /* the frame after it */
+					statStart += took - (u64)period;
+					took = 0;
+				}
 				if (took >= 34 && lastFrame > 2) {
 					slowFrames++;
 					if (took > slowLongest) {
@@ -1274,9 +1466,10 @@ int main(void)
 				static uint64_t fileUsSeen, saveUsSeen;
 				static uint32_t fileReadsSeen, saveOpsSeen;
 				snprintf(lastParts, sizeof lastParts,
-					"; parts ms: start %.0f enterFrame %.0f stage %.0f after %.0f; files %lu in %.0f ms; saves %lu in %.0f ms",
-					part[FLASH_PART_BEGIN] / 1000.0, part[FLASH_PART_ENTER] / 1000.0, part[FLASH_PART_STAGE] / 1000.0,
-					(part[FLASH_PART_WINDOW] + part[FLASH_PART_AFTER]) / 1000.0, (unsigned long)(Flash_fileReads - fileReadsSeen),
+					"; parts ms: start %.0f avm1 %.0f enterFrame %.0f stage %.0f after %.0f; files %lu in %.0f ms; saves %lu in %.0f ms",
+					part[FLASH_PART_BEGIN] / 1000.0, part[FLASH_PART_AVM1] / 1000.0, part[FLASH_PART_ENTER] / 1000.0,
+					part[FLASH_PART_STAGE] / 1000.0, (part[FLASH_PART_WINDOW] + part[FLASH_PART_AFTER]) / 1000.0,
+					(unsigned long)(Flash_fileReads - fileReadsSeen),
 					(Flash_fileUs - fileUsSeen) / 1000.0, (unsigned long)(NativeFile_frameOps - saveOpsSeen),
 					(NativeFile_frameUs - saveUsSeen) / 1000.0);
 				fileUsSeen = Flash_fileUs;
@@ -1295,9 +1488,11 @@ int main(void)
 				lastStart = tSafe, lastSafe = t0 - tSafe, lastGame = t1 - t0;
 				lastFrame = (unsigned long)frames, lastCommands = (unsigned long)Gpu_list.count;
 			}
-			gameSum += t1 - t0;
+			if (frames != dumpedFrame) {
+				gameSum += t1 - t0;
+			}
 			renderSum += t2 - t1;
-			if (t1 - t0 > gameMax) {
+			if (t1 - t0 > gameMax && frames != dumpedFrame) {
 				gameMax = t1 - t0;
 			}
 			frames++;
@@ -1306,10 +1501,10 @@ int main(void)
 				   frames it was twice as large at 30 fps, the screen's wait counted as GPU (audit PF-03) */
 				u64 t = osGetTime();
 				fprintf(rlog, "in %s\n", state_text());
-				fprintf(rlog, "frames %lu  flash fps %.1f (of %.0f)  screen fps %.1f  game avg %.1f ms max %llu  render+upload avg %.1f ms  gpu play avg %.1f ms  commands %d (pieces %d, lower kept %lu)  free %lu KB (linear %lu KB, lowest %lu KB)  gc runs %lu last %lu ms  minor %lu last %lu ms (kept %lu KB, freed %lu KB)\n",
+				fprintf(rlog, "frames %lu  flash fps %.1f (of %.0f)  screen fps %.1f  game avg %.1f ms max %llu  render+upload avg %.1f ms  gpu play avg %.1f ms  commands %d (pieces %d, lower kept %lu, scene kept %lu)  free %lu KB (linear %lu KB, lowest %lu KB)  gc runs %lu last %lu ms  minor %lu last %lu ms (kept %lu KB, freed %lu KB)\n",
 					(unsigned long)frames, STAT_FRAMES * 1000.0 / (double)(t - statStart), (double)Flash_frameRate(),
 					loops * 1000.0 / (double)(t - statStart), gameSum / (double)STAT_FRAMES, (unsigned long long)gameMax, renderSum / (double)STAT_FRAMES,
-					playSum / (double)(loops ? loops : 1), Gpu_list.count, Gpu_list.segCount, (unsigned long)Gpu3ds_lowerKept, (unsigned long)free_memory_kb(), (unsigned long)(linearSpaceFree() / 1024),
+					playSum / (double)(loops ? loops : 1), Gpu_list.count, Gpu_list.segCount, (unsigned long)Gpu3ds_lowerKept, (unsigned long)Gpu3ds_sceneKept, (unsigned long)free_memory_kb(), (unsigned long)(linearSpaceFree() / 1024),
 					(unsigned long)(linearLowest / 1024), (unsigned long)as3_gc_runs, (unsigned long)as3_gc_lastMs,
 					(unsigned long)as3_gc_minors, (unsigned long)as3_gc_lastMinorMs, (unsigned long)as3_gc_lastMinorKeptKB,
 					(unsigned long)as3_gc_lastMinorFreedKB);
@@ -1346,20 +1541,31 @@ int main(void)
 					playPart[0] / (double)(loops ? loops : 1), playPart[1] / (double)(loops ? loops : 1), playPart[2] / (double)(loops ? loops : 1),
 					Gpu3ds_restartWaitTicks / (double)CPU_TICKS_PER_MSEC / (loops ? loops : 1),
 					playPart[3] / (double)(loops ? loops : 1), playUpload / 1024.0 / STAT_FRAMES, Gpu3ds_frameRestarts, Gpu3ds_targetSwitches / (double)STAT_FRAMES, (unsigned long)Gpu_playedNow);
-				fprintf(rlog, "   gpu triangles/frame: recorded %.0f; refused (not recordable, platform, numbers, flat, beyond bitmap; other fill, bitmap but a target or bitmap that is not taken, bitmap of another point count) %.1f %.1f %.1f %.1f %.1f; %.1f %.1f %.1f\n",
+				fprintf(rlog, "   gpu triangles/frame: recorded %.0f; refused (not recordable, platform, numbers, flat, beyond bitmap; other fill, bitmap but a target or bitmap that is not taken, bitmap of another point count) %.1f %.1f %.1f %.1f %.1f; %.1f %.1f %.1f; pictures without room for a texture %.1f\n",
 					Gpu_trianglesMade / (double)STAT_FRAMES, Gpu_trianglesRefused[0] / (double)STAT_FRAMES, Gpu_trianglesRefused[1] / (double)STAT_FRAMES,
 					Gpu_trianglesRefused[2] / (double)STAT_FRAMES, Gpu_trianglesRefused[3] / (double)STAT_FRAMES, Gpu_trianglesRefused[4] / (double)STAT_FRAMES,
-					Gpu_trianglesRefused[5] / (double)STAT_FRAMES, Gpu_trianglesRefused[6] / (double)STAT_FRAMES, Gpu_trianglesRefused[7] / (double)STAT_FRAMES);
-				Gpu_trianglesMade = 0;
+					Gpu_trianglesRefused[5] / (double)STAT_FRAMES, Gpu_trianglesRefused[6] / (double)STAT_FRAMES, Gpu_trianglesRefused[7] / (double)STAT_FRAMES, Gpu_trianglesNoRoom / (double)STAT_FRAMES);
+				if (Gpu_shapesLeft[0] + Gpu_shapesLeft[1] + Gpu_shapesLeft[2] + Gpu_shapesLeft[3] > 0) {
+					fprintf(rlog, "   SHAPES PAINTED BY THE CPU/frame: a translucent line %.1f, too many corners or triangles %.1f, a picture the GPU cannot draw from %.1f, other %.1f\n",
+						Gpu_shapesLeft[POLY_LINE] / (double)STAT_FRAMES, Gpu_shapesLeft[POLY_MANY] / (double)STAT_FRAMES,
+						Gpu_shapesLeft[POLY_PICTURE] / (double)STAT_FRAMES, Gpu_shapesLeft[POLY_OTHER] / (double)STAT_FRAMES);
+					memset(Gpu_shapesLeft, 0, sizeof Gpu_shapesLeft);
+				}
+				if (Gpu3ds_notDrawn > 0) {
+					fprintf(rlog, "   pictures not drawn for want of memory: %lu in %d frames; %s\n", (unsigned long)Gpu3ds_notDrawn, STAT_FRAMES, Gpu3ds_fullText);
+				}
+				Gpu3ds_notDrawn = 0;
+				Gpu3ds_fullText[0] = '\0';
+				Gpu_trianglesMade = Gpu_trianglesNoRoom = 0;
 				memset(Gpu_trianglesRefused, 0, sizeof Gpu_trianglesRefused);
 				Gpu_playedNow = 0;
 				{
 					/* 60 fps wants all of a frame's CPU work under 16.7 ms, and the GPU's own drawing too (it runs while the
 					   next frame is made): which of them is over (Kingdom: 30 fps on a New 3DS, 2026-12-05) */
 					double n = loops ? loops : 1;
-					fprintf(rlog, "   game parts ms/frame: start %.1f enterFrame %.1f window %.1f stage %.1f after %.1f; waits ms/screen frame: the GPU's last frame %.1f, the screen %.1f; GPU drawing avg %.1f max %.1f ms\n",
-						Flash_parts[FLASH_PART_BEGIN] / 1000.0 / STAT_FRAMES, Flash_parts[FLASH_PART_ENTER] / 1000.0 / STAT_FRAMES,
-						Flash_parts[FLASH_PART_WINDOW] / 1000.0 / STAT_FRAMES, Flash_parts[FLASH_PART_STAGE] / 1000.0 / STAT_FRAMES,
+					fprintf(rlog, "   game parts ms/frame: start %.1f avm1 %.1f enterFrame %.1f stage %.1f after %.1f; waits ms/screen frame: the GPU's last frame %.1f, the screen %.1f; GPU drawing avg %.1f max %.1f ms\n",
+						Flash_parts[FLASH_PART_BEGIN] / 1000.0 / STAT_FRAMES, Flash_parts[FLASH_PART_AVM1] / 1000.0 / STAT_FRAMES,
+						Flash_parts[FLASH_PART_ENTER] / 1000.0 / STAT_FRAMES, Flash_parts[FLASH_PART_STAGE] / 1000.0 / STAT_FRAMES,
 						Flash_parts[FLASH_PART_AFTER] / 1000.0 / STAT_FRAMES, beginWait / n, screenWait / n, gpuDrawN ? gpuDrawSum / gpuDrawN : 0.0, gpuDrawMax);
 					memset(Flash_parts, 0, sizeof Flash_parts);
 					beginWait = screenWait = 0;
@@ -1389,6 +1595,8 @@ int main(void)
 						char sites[1400];
 						Flash_profSitesText(sites, sizeof sites, 600.0 / profEvery);
 						fprintf(rlog, "   drawing by site (kind source -> target, where the target is):\n%s", sites);
+						Gpu3ds_uploadReport(sites, sizeof sites, reportEvery);
+						fprintf(rlog, "   uploads (the pictures sent to the GPU most):\n%s", sites);
 					}
 					if (Flash_gpu) { /* linear memory: the live textures by size (platform/3ds/gpu.c) */
 						char tex[400];
@@ -1396,13 +1604,16 @@ int main(void)
 						/* the video memory's largest piece too: free memory cut into holes refuses a surface (memprobe.h) */
 						size_t vramAny, vramA, vramB;
 						Gpu3ds_vramLargest(&vramAny, &vramA, &vramB);
-						fprintf(rlog, "   linear %lu KB free (given back for others: %lu textures, %lu sounds; put together %lu times; surfaces parked %lu, back %lu; VRAM %lu KB free, the largest piece %lu KB: A %lu, B %lu); %s\n", (unsigned long)(linearSpaceFree() / 1024),
+						fprintf(rlog, "   linear %lu KB free (given back for others: %lu textures, %lu sounds; put together %lu times; surfaces parked %lu, back %lu; textures moved to video memory %lu, given up there %lu, squares at half size %lu; VRAM %lu KB free, the largest piece %lu KB: A %lu, B %lu); %s\n", (unsigned long)(linearSpaceFree() / 1024),
 							(unsigned long)Gpu3ds_gaveTextures, (unsigned long)Gpu3ds_gaveSounds, (unsigned long)Gpu3ds_compactions,
-							(unsigned long)Gpu3ds_parks, (unsigned long)Gpu3ds_unparks, (unsigned long)(vramSpaceFree() / 1024),
+							(unsigned long)Gpu3ds_parks, (unsigned long)Gpu3ds_unparks, (unsigned long)Gpu3ds_sinks, (unsigned long)Gpu3ds_sinksFreed, (unsigned long)Gpu3ds_coarse,
+							(unsigned long)(vramSpaceFree() / 1024),
 							(unsigned long)(vramAny / 1024), (unsigned long)(vramA / 1024), (unsigned long)(vramB / 1024), tex);
 						/* a canvas left on the CPU: was it refused a surface, and why (gpu.c surface_room) */
-						fprintf(rlog, "   surfaces: %d slots open; refused since the last line: %lu for slots, %lu for video memory\n",
-							Gpu3ds_openSlots(), (unsigned long)Gpu3ds_refusedSlots, (unsigned long)Gpu3ds_refusedVram);
+						char held[700];
+						Gpu3ds_surfaceReport(held, sizeof held);
+						fprintf(rlog, "   surfaces: %d slots open; refused since the last line: %lu for slots, %lu for video memory; in it now:%s\n",
+							Gpu3ds_openSlots(), (unsigned long)Gpu3ds_refusedSlots, (unsigned long)Gpu3ds_refusedVram, held);
 						Gpu3ds_refusedSlots = Gpu3ds_refusedVram = 0;
 					}
 					{ /* sound: plays, failures, and what the DSP plays now (platform/3ds/media.c) */
@@ -1410,6 +1621,14 @@ int main(void)
 						char snd[400];
 						Media3ds_report(snd, sizeof snd);
 						fprintf(rlog, "   %s\n", snd);
+					}
+					{ /* files read ahead (flash/readahead.c): taken ready and not, and bytes waiting */
+						int ah = 0, am = 0;
+						size_t ab = 0;
+						aheadStats(&ah, &am, &ab);
+						if (ah + am > 0) {
+							fprintf(rlog, "   read ahead: %d taken ready, %d not ready, %lu KB held\n", ah, am, (unsigned long)(ab / 1024));
+						}
 					}
 				}
 				memset(Flash_prof, 0, sizeof Flash_prof);
@@ -1509,6 +1728,7 @@ int main(void)
 				if (Script_checks > 0) { /* (before the line the PC tools wait for) */
 					fprintf(rlog, "replay: %lu of %lu checks different\n", (unsigned long)Script_differs, (unsigned long)Script_checks);
 				}
+				as3_gc_big_holders(UINT32_MAX); /* whose the large blocks are */
 				fprintf(rlog, "FROZEN at frame %lu (screens written)\n", (unsigned long)frames);
 				fflush(rlog);
 			}
@@ -1529,8 +1749,16 @@ int main(void)
 	}
 	as3_warn_report(stderr);
 	if (rlog != NULL) {
+		int aheadHits = 0, aheadMisses = 0;
+		size_t aheadHeld = 0;
+		aheadStats(&aheadHits, &aheadMisses, &aheadHeld);
+		if (aheadHits + aheadMisses > 0) {
+			fprintf(rlog, "read ahead: %d taken ready, %d not ready, %lu KB held\n", aheadHits, aheadMisses, (unsigned long)(aheadHeld / 1024));
+		}
 		fclose(rlog);
 	}
+	aheadExit();
+	Video_exit();
 	Media3ds_settle();
 	for (int v = 0; v < 64; v++) { /* (a number that is no voice does nothing) */
 		FlashMediaBackend_stop(v);

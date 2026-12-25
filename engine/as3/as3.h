@@ -20,6 +20,8 @@
 #include <stdio.h>
 /* Exact AS3 Number -> int/uint coercion (vendor/engine, found through -Ivendor). */
 #include "engine/adapters/flash/numeric.h"
+#include "plain.h" /* AS3_PLAIN */
+#include "words.h" /* as3_load4 */
 
 typedef double Number;
 
@@ -167,6 +169,7 @@ typedef struct As3Class {
 	const void *gvt;
 	const As3GcRef *gcRefs; /* NULL: conservative scan; non-NULL: exact refs (may have gcRefCount == 0) */
 	uint16_t gcRefCount;
+	const char *qualified; /* "package::Name", what getQualifiedClassName says; NULL: a class of the empty package */
 } As3Class;
 
 /* First field of every translated object. */
@@ -220,7 +223,7 @@ void *as3_gc_grow(void *p, size_t size); /* a bigger Any block (a list's items) 
 void as3_gc_drop(void *p);
 void as3_gc_set_finalizer(void *p, void (*finalize)(void *)); /* called before the collector frees it */
 void as3_gc_add_root(const void *start, size_t bytes);         /* platform: global variables */
-void as3_gc_skip_root(const void *start, size_t bytes);        /* a global table with no pointer to a block: not scanned */
+void as3_gc_skip_root(const void *start, size_t bytes);        /* a global table with no pointer to a block: not scanned (a large one: AS3_PLAIN, plain.h) */
 #define AS3_SKIP_ROOT_ONCE(table) do { static bool _as3_sr_; if (!_as3_sr_) { _as3_sr_ = true; as3_gc_skip_root((table), sizeof(table)); } } while (0)
 void as3_gc_set_stack_base(const void *base);                   /* platform: a local of main() */
 void as3_gc_collect(void);
@@ -242,6 +245,7 @@ extern uint32_t (*as3_gc_now_ms)(void);
    the rule "after as many new bytes as were live" let Fearless (42 MB live) fill the 3DS heap to 1 MB
    free before each collection (2026-11-21). */
 extern uint32_t (*as3_gc_free_kb)(void);
+extern size_t as3_gc_poolFreeBytes; /* bytes in free slots of the pool */
 extern void (*as3_gc_oom_hook)(void); /* platform: more about the heap, written before an OUT OF MEMORY ends the program */
 /* THE TWO-ENDED HEAP (as3gc.c): the platform gives the top of its heap, the variable that limits malloc's growth
    (the 3DS: newlib's sbrk reads fake_heap_end at every call) and how to read the end of malloc's memory now
@@ -249,6 +253,11 @@ extern void (*as3_gc_oom_hook)(void); /* platform: more about the heap, written 
    memory from the bottom up: the two no longer cut each other's holes. as3_gc_region_bytes: what the pool
    took that way (malloc's own counts, mallinfo, do not include it). */
 void as3_gc_heap_region(char *top, char **mallocLimit, char *(*mallocTop)(void));
+/* platform: malloc's own lock taken (true) and given back, around the look at mallocTop and the move of the limit: another
+   thread's malloc (flash/readahead.c, on a core of its own on the New 3DS) could grow between the two, into the superblock
+   just taken. NULL where only one thread allocates */
+extern void (*as3_gc_malloc_lock)(bool take);
+extern uint32_t as3_gc_finalSteps; /* tests (@final_spread): places of the finalizer table passed over in look-ups */
 size_t as3_gc_region_bytes(void);
 size_t as3_gc_region_free_bytes(void); /* of them, superblocks nothing is in (a large block can take them: region_run) */
 /* the platform's heap map (that hook): what malloc'd memory [p, p + n) holds, 'P' the collector's pool, 'B' one
@@ -258,22 +267,43 @@ char as3_gc_memory_kind(const void *p, size_t n);
    Level Up!'s song asked for 6 MB with 46 MB free in holes, the largest of 2 MB (3DS, 2026-12-04). The 3DS has a second
    memory, the linear one (pictures, sounds), with 11-25 MB of it free in nearly every game. A block of AS3_GC_HUGE or
    more is made there first, so that it neither looks for room between the others nor leaves a hole of its size;
-   a smaller one (AS3_GC_SPARE_MIN) only when the heap has no place for it (a ByteArray from 512 KB on is in pages of
-   256 KB: bytes.c).
+   a smaller one (AS3_GC_SPARE_MIN) only when the heap has no place for it (a ByteArray from 128 KB on is in pages of
+   64 KB: bytes.c).
    alloc: aligned to 8 bytes, NULL when there is none; back: so many bytes of that memory go back right after (a block
    that grows on in it); last: false = only when much stays free, true = the program ends without it. has: is p in
    that memory */
 #define AS3_GC_HUGE ((size_t)1 << 20)
-#define AS3_GC_SPARE_MIN ((size_t)64 << 10)
+#define AS3_GC_SPARE_MIN ((size_t)16 * 1024) /* before a collection at once. After it, a block of any size goes there: with a
+   least size the program ended with this memory still free, twice (@gc_huge) */
 extern void *(*as3_gc_spare_alloc)(size_t bytes, size_t back, bool last);
 extern void (*as3_gc_spare_free)(void *p);
 extern bool (*as3_gc_spare_has)(const void *p);
+/* A block made of many holes of the heap (platform/common/joined.h; may stay NULL): after the third place, before a collection at
+   once (last false: only while much stays free) and again after it (last true). Given back through as3_gc_spare_free, known by
+   as3_gc_spare_has. AS3_GC_JOINED_MIN: a smaller one is not worth it, unless it is asked for the last time: Battle Panic ended for
+   64152 bytes with 13 MB free (Azahar, 64 MB, 2026-12-24, @joined). At an address of AS3_GC_JOINED_ALIGN: the pool grows from it too */
+#define AS3_GC_JOINED_ALIGN ((size_t)16 * 1024)
+#define AS3_GC_JOINED_MIN ((size_t)64 * 1024)
+#define AS3_GC_JOINED_LAST ((size_t)8 * 1024)
+extern void *(*as3_gc_joined_alloc)(size_t bytes, bool last);
 /* the platform, when that memory runs short for its own things: the dead blocks that wait to be given back, at once;
    false: there was none */
 bool as3_gc_spare_give(void);
+extern uint32_t as3_gc_brokenHeads; /* large blocks whose head something wrote over: left alone since */
 extern uint32_t as3_gc_spareMade; /* blocks made there so far */
 /* engine: give back what can be made again (caches), called when memory ran out, before the last try */
 extern void (*as3_gc_squeeze_hook)(void);
+/* platform: no room after that either, the next thing is OUT OF MEMORY: objects the program can make again let go of (it may run
+   translated code; not called inside itself). true: some were, a collection and one more try follow. Asked with step 3, then 0, then,
+   when that made no room, with step 2 (a few times, while it helps), with step 1 and with step 4 */
+extern bool (*as3_gc_last_hook)(int step);
+/* for step 2: a block (atomic: of numbers), or NULL when there is no room (never a collection, never OUT OF MEMORY) */
+void *as3_gc_try(size_t size, bool atomic);
+void *as3_gc_tryAs(size_t size, unsigned flags); /* the same, with as3_gc_alloc's flags */
+/* inside the hook: did the stack or a register hold an address in from .. to when the block was asked for? What a function
+   that waits for the block works on must stay */
+bool as3_gc_on_stack(const void *from, const void *to);
+extern uint32_t as3_gc_stackWalks; /* how often that walked the whole stack (tests) */
 /* where the memory is, one line (as3gc.c): big blocks, dead ones waiting, the pool, the collector's tables */
 void as3_gc_memory_text(char *out, size_t n);
 /* runtime.log at an OUT OF MEMORY: what points into the blocks of `least` bytes or more (as3gc.c) */
@@ -285,6 +315,7 @@ void as3_gc_census(void *file); /* diagnosis: the live heap by class / kind / so
 /* why the last collection was done (or ended) at once, in one pause: "no room for a big block", ...;
    "" when it went in pieces as paced */
 extern const char *as3_gc_cause;
+extern bool as3_gc_tell; /* diagnosis (PC, FLASH_GC_LOG): a line for each collection at once, also when a frame has many */
 extern void (*as3_gc_stackHook)(void); /* diagnosis (PC): prints the calls that led to a large allocation (AS3_BIG_ALLOC) */
 extern uint32_t as3_gc_stress; /* tests: collect every N allocations (0 = off) */
 
@@ -303,6 +334,7 @@ extern size_t as3_gc_lastEndWords;   /* ... the words its rest of the marking sc
 /* the last incremental collection in all: the frames it marked over (its steps), the time of its beginning, steps
    and end together (ms), the words it scanned */
 extern uint32_t as3_gc_lastMarkFrames, as3_gc_lastMarkMs;
+extern uint32_t as3_gc_lastFloatKB, as3_gc_lastBeginKB; /* ... what was made while it marked (it counts as live), what had been made when it began */
 extern size_t as3_gc_lastMarkWords;
 extern bool as3_gc_incremental;
 extern bool as3_gc_marking;
@@ -332,7 +364,11 @@ static inline void *as3_wb_ptr(const void *p)
 extern bool as3_gc_nursery;        /* the platform: young blocks and minor collections */
 extern bool as3_gc_failTables;     /* tests (@weak_full, @final_full): the weak and finalizer tables cannot grow */
 extern bool as3_gc_tablesNeedReserve; /* tests (@gc_table_reserve): the collector's tables cannot grow while any of its reserves (the reserve, the table reserve) is held: both must be given up */
+extern size_t as3_gc_tableMost;     /* tests (@gc_list_pieces): the largest piece of memory a collector's list gets; 0: no limit */
+extern size_t as3_gc_poolMost;      /* tests (@gc_pool_pieces): the largest piece malloc has for the pool; 0: no limit */
 extern bool as3_gc_failBig;         /* tests (@heap_region): malloc has no room for a large block */
+extern size_t as3_gc_failOver;      /* tests (@sheets): nor for one of more than this many bytes; 0: no such limit */
+extern bool as3_gc_failPool;        /* tests (@gc_pool_last): the pool finds no room to grow */
 extern bool as3_gc_noPageIndex;    /* tests (run_tests.py @find_nopage): the marking without its page index */
 extern bool as3_gc_remembering;    /* nursery on and no major marking (as3gc.c) */
 extern size_t as3_gc_nurseryBytes; /* a minor collection after this many young bytes */
@@ -409,6 +445,8 @@ static inline void *as3_store_field(const void *obj, void *slot, const void *p)
 void as3_gc_rescan_at_end(void *const *slot);
 /* the platform wants memory back soon (the GPU's video memory): a collection now, or one begun (incremental) */
 void as3_gc_request(void);
+extern void (*as3_gc_aside)(void); /* called once by the next safe point at which no marking goes on (as3rt.c NativeWeak_globalAside) */
+extern bool as3_gc_asked; /* from inside a frame: as3_gc_request at the next safe point (when no marking goes on) */
 extern void (*as3_gc_report)(const char *line); /* platform: where memory errors are written (runtime.log) */
 void as3_gc_check_all(const char *when);        /* AS3_GC_CHECK builds: verify every block now */
 /* a reference the collector must not see (it would keep the block alive): a cache entry */
@@ -613,9 +651,18 @@ typedef struct As3StrOwn {
 	size_t len;
 } As3StrOwn;
 size_t as3_gc_size(const void *p); /* the bytes asked for this block (as3/as3gc.c) */
-bool as3_gc_is_live(const void *p); /* diagnosis: p is the payload of a live collector block */
+bool as3_gc_is_live(const void *p); /* p is the payload of a live collector block; p may be gone long ago */
 /* raw deflate data -> exactly outLen bytes at out (as3/bytes.c). false: bad data, or another length */
 bool as3_inflate_into(const uint8_t *in, size_t inLen, uint8_t *out, size_t outLen);
+/* the same with data that comes in pieces: read gives the next bytes, at most n, 0 at the end (main thread only). A picture's
+   compressed file needs no block of its own then */
+bool as3_inflate_read(size_t (*read)(void *arg, uint8_t *to, size_t n), void *arg, uint8_t *out, size_t outLen);
+/* the same on a thread beside the main one, which brings its own as3_inflate_work() bytes */
+size_t as3_inflate_work(void);
+bool as3_inflate_apart(void *work, const uint8_t *in, size_t inLen, uint8_t *out, size_t outLen);
+void as3_gc_test_marking(bool begin); /* tests: an incremental collection begins / is brought to its end now */
+bool as3_gc_reached(const void *p); /* no marking goes on, or this one has reached the object p (it lives); false: not known
+                                       yet, and to store or trace p now would keep it alive */
 bool as3_gc_doomed(const void *p);  /* p is dead, waiting for the lazy sweep (its finalizer has not run yet):
                                        C code walking its own list of objects must not touch what it points to */
 extern uint32_t as3_str_epoch; /* changes when a string may have changed or been freed (as3rt.c str_info) */

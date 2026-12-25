@@ -10,6 +10,7 @@ const As3Class Shader_class = {
 	"Shader", NULL, NULL,
 	.gcRefs = Shader_gcRefs,
 	.gcRefCount = 3,
+	.qualified = "flash.display::Shader",
 };
 
 Shader *Shader_new(As3Bytes *code)

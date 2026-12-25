@@ -23,6 +23,7 @@ const As3Class FlxGroup_class = {
 	.gvt = &FlxGroup_gvt,
 	.gcRefs = FlxGroup_gcRefs,
 	.gcRefCount = 3,
+	.qualified = "org.flixel::FlxGroup",
 };
 
 FlxGroup *FlxGroup_new(uint32_t MaxSize)
@@ -173,32 +174,32 @@ void FlxGroup_set_maxSize(FlxGroup *self, uint32_t Size)
  *
  * @return	The same <code>FlxBasic</code> object that was passed in.
  */
-FlxBasic *FlxGroup_add(FlxGroup *self, FlxBasic *Object)
+FlxBasic *FlxGroup_add(FlxGroup *self, FlxBasic *Object_)
 {
 	uint32_t i = 0;
 	uint32_t l = 0;
 	AS3_SELF(self);
 	/* Don't bother adding an object twice. */
-	if (List_indexOf(AS3_NN(As3List *, self->members), any_obj(Object)) >= 0) {
-		return Object;
+	if (List_indexOf(AS3_NN(As3List *, self->members), any_obj(Object_)) >= 0) {
+		return Object_;
 	}
 	/* First, look for a null entry where we can add the object. */
 	i = 0;
 	l = List_length(AS3_NN(As3List *, self->members));
 	while (i < l) {
 		if (any_is_null(List_getU(self->members, i))) {
-			List_setU(self->members, i, any_obj(Object));
+			List_setU(self->members, i, any_obj(Object_));
 			if (i >= self->length) {
 				self->length = (Number)(((int64_t)i + 1));
 			}
-			return Object;
+			return Object_;
 		}
 		i++;
 	}
 	/* Failing that, expand the array (if we can) and add the object. */
 	if ((int64_t)self->_maxSize > (int64_t)0) {
 		if (List_length(AS3_NN(As3List *, self->members)) >= self->_maxSize) {
-			return Object;
+			return Object_;
 		} else if (((Number)(List_length(AS3_NN(As3List *, self->members))) * 2) <= self->_maxSize) {
 			List_setLength(self->members, AS3_UINT(((Number)(List_length(AS3_NN(As3List *, self->members))) * 2)), ANY_UNDEF);
 		} else {
@@ -209,9 +210,9 @@ FlxBasic *FlxGroup_add(FlxGroup *self, FlxBasic *Object)
 	}
 	/* If we made it this far, then we successfully grew the group, */
 	/* and we can go ahead and add the object at the first open slot. */
-	List_setU(self->members, i, any_obj(Object));
+	List_setU(self->members, i, any_obj(Object_));
 	self->length = (Number)(((int64_t)i + 1));
-	return Object;
+	return Object_;
 	return NULL;
 }
 
@@ -278,11 +279,11 @@ FlxBasic *FlxGroup_recycle(FlxGroup *self, const void *ObjectClass)
  *
  * @return	The removed object.
  */
-FlxBasic *FlxGroup_remove(FlxGroup *self, FlxBasic *Object, bool Splice)
+FlxBasic *FlxGroup_remove(FlxGroup *self, FlxBasic *Object_, bool Splice)
 {
 	int32_t index_ = 0;
 	AS3_SELF(self);
-	index_ = List_indexOf(AS3_NN(As3List *, self->members), any_obj(Object));
+	index_ = List_indexOf(AS3_NN(As3List *, self->members), any_obj(Object_));
 	if (((index_ < 0)) || (((int64_t)index_ >= (int64_t)(List_length(AS3_NN(As3List *, self->members)))))) {
 		return NULL;
 	}
@@ -292,7 +293,7 @@ FlxBasic *FlxGroup_remove(FlxGroup *self, FlxBasic *Object, bool Splice)
 	} else {
 		List_set(self->members, index_, any_obj(NULL));
 	}
-	return Object;
+	return Object_;
 	return NULL;
 }
 

@@ -18,6 +18,7 @@ const As3Class Keyboard_class = {
 	"Keyboard", &Input_class, (void *(*)(void))Keyboard_new,
 	.gcRefs = Keyboard_gcRefs,
 	.gcRefCount = 2,
+	.qualified = "org.flixel.system.input::Keyboard",
 };
 
 Keyboard *Keyboard_new(void)

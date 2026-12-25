@@ -10,6 +10,7 @@ const As3Class TimerQueue_class = {
 	"TimerQueue", NULL, (void *(*)(void))TimerQueue_new,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "flash.utils::TimerQueue",
 };
 
 TimerQueue *TimerQueue_new(void)
@@ -59,10 +60,10 @@ void TimerQueue_remove(uint32_t id)
 
 void TimerQueue_tick(void)
 {
-	int32_t now = 0;
-	As3List *due = NULL;
-	int32_t i = 0;
-	As3List *e = NULL;
+	int32_t volatile now = 0;
+	As3List *volatile due = NULL;
+	int32_t volatile i = 0;
+	As3List *volatile e = NULL;
 	As3List *_t1;
 	Any _t2;
 	As3List *_t3;
@@ -98,14 +99,33 @@ void TimerQueue_tick(void)
 			/* the next time from the last one's time, not from now: each frame's lateness was added */
 			/* to every interval (50 x 100 ms took 5250 ms at 35 ms frames: audit OT-05, 2026-11-25). */
 			/* More than one interval behind: from now (one run per tick, as Flash) */
-			_t1 = e, _t2 = any_add(List_get(e, 4), any_num(Math_max(any_to_num(List_get(e, 3)), 1))), List_set(_t1, 4, _t2);
-			if (any_to_num(List_get(e, 4)) <= now) {
-				_t3 = e, _t5 = (_t4 = now, (_t4 + Math_max(any_to_num(List_get(e, 3)), 1))), List_set(_t3, 4, any_num(_t5));
+			_t1 = e, _t2 = any_add(List_get(e, 4), any_num(Math_max(List_getNum(e, 3), 1))), List_set(_t1, 4, _t2);
+			if (List_getNum(e, 4) <= now) {
+				_t3 = e, _t5 = (_t4 = now, (_t4 + Math_max(List_getNum(e, 3), 1))), List_setNum(_t3, 4, _t5);
 			}
 		} else {
-			TimerQueue_remove(AS3_UINT(any_to_num(List_get(e, 0))));
+			TimerQueue_remove(AS3_UINT(List_getNum(e, 0)));
 		}
-		dyn_callv_site(&_dx1, &TimerQueue_class, (as3_as_value(List_get(e, 1), any_class(&As3Closure_class))), "apply", 2, (Any[]){any_obj(NULL), List_get(e, 2)});
+		/* an error the function does not catch ends that call only, as a listener's (EventDispatcher.fireListeners): */
+		/* Flash Player goes on with the other timers and the next frame. It ended the program here */
+		{
+			As3Try _try6;
+			bool _try6_pass = false;
+			as3_try_enter(&_try6);
+			if (setjmp(_try6.jb) == 0) {
+				dyn_callv_site(&_dx1, &TimerQueue_class, (as3_as_value(List_get(e, 1), any_class(&As3Closure_class))), "apply", 2, (Any[]){any_obj(NULL), List_get(e, 2)});
+				as3_try_leave();
+			}
+			else if (true) {
+				Any err = _try6.error;
+				(void)err;
+				NativeError_uncaught(err);
+			}
+			else
+				_try6_pass = true; /* no catch for this error: on to the next try, after finally */
+			if (_try6_pass)
+				as3_throw(_try6.error);
+		}
 	}
 }
 

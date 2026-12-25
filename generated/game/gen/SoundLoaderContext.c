@@ -5,6 +5,7 @@ const As3Class SoundLoaderContext_class = {
 	"SoundLoaderContext", NULL, NULL,
 	.gcRefs = as3_gc_no_refs,
 	.gcRefCount = 0,
+	.qualified = "flash.media::SoundLoaderContext",
 };
 
 SoundLoaderContext *SoundLoaderContext_new(Number bufferTime, bool checkPolicyFile)
