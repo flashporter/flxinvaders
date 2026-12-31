@@ -36,6 +36,7 @@ void SwfChunk_fields(SwfChunk *self)
 	self->ready = false;
 	self->ox = 0;
 	self->oy = 0;
+	self->less = 1;
 }
 
 void SwfChunk_static_init(void)

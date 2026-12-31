@@ -260,6 +260,7 @@ typedef struct GameVT {
 	void *DisplayObject_contentPolygons;
 	void *DisplayObject_drawContent;
 	void *DisplayObject_filterReach;
+	void *EventDispatcher_nativeHears;
 	void *DisplayObjectContainer_mouseArea;
 	void *InteractiveObject_tabByItself;
 	void *EventDispatcher_dispatchEvent;
@@ -1095,6 +1096,7 @@ extern const char Mouse_ImgDefaultCursor[];
 	SPRITE_FIELDS \
 	struct As3Dict *_dyn; \
 	bool enabled; \
+	bool nativeIsMovie; \
 	bool _playing; \
 	int32_t _frame; \
 	int32_t _frames; \
@@ -1300,7 +1302,8 @@ extern const char Mouse_ImgDefaultCursor[];
 	BitmapData *picture; \
 	bool ready; \
 	Number ox; \
-	Number oy;
+	Number oy; \
+	Number less;
 #define SWFCLIP_FIELDS \
 	AS3_OBJECT_FIELDS \
 	Sprite *_target; \
@@ -3212,6 +3215,7 @@ extern Any DisplayObject__broadcast;
 extern int32_t DisplayObject_CATCH_UP;
 extern Number DisplayObject_pointerX;
 extern Number DisplayObject_pointerY;
+extern bool DisplayObject_pointerRead;
 extern const char *DisplayObject_blendFromAbove;
 extern DisplayObject *DisplayObject_blendDone;
 extern As3List *DisplayObject__rMPool;
@@ -3271,6 +3275,7 @@ extern int32_t DisplayObject_FILTER_LOCAL_MIN_PIXELS;
 extern DisplayObject *DisplayObject__ignoreSelfFilter;
 extern bool DisplayObject__flatSelf;
 extern int32_t DisplayObject_FILTER_STILL;
+extern int32_t DisplayObject_FILTER_AT_ONCE;
 extern int32_t DisplayObject_SHADOW_MAX_PIXELS;
 extern Number DisplayObject__rootScale;
 extern int32_t DisplayObject__filterMade;
@@ -3280,6 +3285,7 @@ extern int32_t DisplayObject_PIECE_SMALL;
 extern int32_t DisplayObject_SMALL_FRAMES;
 extern int32_t DisplayObject__smallPieces;
 extern int32_t DisplayObject__smallUntil;
+extern int32_t DisplayObject__filterStep;
 extern BitmapData *DisplayObject_layerTarget;
 extern As3List *DisplayObject_layerPool;
 extern int32_t DisplayObject_layerUsed;
@@ -3414,7 +3420,9 @@ void DisplayObject_showClip(BitmapData *target, BitmapData *picture, int32_t x0,
 int32_t DisplayObject_gpuFilterNeed(BitmapData *target, As3List *fl, int32_t n);
 void DisplayObject_renderAlone(DisplayObject *self, BitmapData *to, Matrix *m);
 void DisplayObject_renderFiltered(DisplayObject *self, BitmapData *target, Matrix *m, ColorTransform *ct);
+bool DisplayObject_onStage(BitmapData *target);
 bool DisplayObject_renderFilteredGpu(DisplayObject *self, BitmapData *target, Matrix *m, ColorTransform *ct, As3List *fl, int32_t n, int32_t ux0, int32_t uy0, int32_t w, int32_t h, int32_t px, int32_t py, int32_t need, int32_t step);
+int32_t DisplayObject_blurStep(BitmapData *target, As3List *fl, int32_t n, int32_t area);
 bool DisplayObject_renderInPieces(DisplayObject *self, BitmapData *target, Matrix *m, ColorTransform *ct, As3List *fl, int32_t n, int32_t ux0, int32_t uy0, int32_t w, int32_t h, int32_t px, int32_t py, int32_t need, int32_t wide, int32_t step);
 bool DisplayObject_filteredPiece(DisplayObject *self, BitmapData *target, Matrix *m, ColorTransform *ct, As3List *fl, int32_t n, int32_t x0, int32_t y0_, int32_t pw, int32_t ph, int32_t sx, int32_t sy, int32_t sw, int32_t sh, int32_t need, int32_t step);
 bool DisplayObject_plainCt(ColorTransform *ct);
@@ -3484,6 +3492,7 @@ void DisplayObjectContainer_ctor(DisplayObjectContainer *self);
 TextSnapshot *DisplayObjectContainer_get_textSnapshot(DisplayObjectContainer *self);
 int32_t DisplayObjectContainer_get_numChildren(DisplayObjectContainer *self);
 bool DisplayObjectContainer_hitTestLocal(DisplayObjectContainer *self, Number lx, Number ly);
+const char *DisplayObjectContainer_nativeHears(DisplayObjectContainer *self, As3List *own);
 DisplayObject *DisplayObjectContainer_mouseArea(DisplayObjectContainer *self);
 InteractiveObject *DisplayObjectContainer_mouseTargetAt(DisplayObjectContainer *self, Number x, Number y);
 InteractiveObject *DisplayObjectContainer_pickChild(DisplayObjectContainer *self, DisplayObject *c, Number x, Number y);
@@ -3821,6 +3830,7 @@ struct MovieClip {
 	MOVIECLIP_FIELDS
 };
 extern const As3Class MovieClip_class;
+extern As3List *MovieClip_MOVIE_HEARS;
 extern As3List *MovieClip__moving;
 extern As3List *MovieClip__offStage;
 extern int32_t MovieClip_CATCH_UP;
@@ -3884,6 +3894,7 @@ As3List *MovieClip_get_currentLabels(MovieClip *self);
 const char *MovieClip_get_currentFrameLabel(MovieClip *self);
 Scene *MovieClip_get_currentScene(MovieClip *self);
 As3List *MovieClip_get_scenes(MovieClip *self);
+const char *MovieClip_nativeHears(MovieClip *self, As3List *own);
 void MovieClip_static_init(void);
 void MovieClip_fields(MovieClip *self);
 extern bool MovieClip_inited;
@@ -4024,6 +4035,7 @@ bool SimpleButton_tabByItself(SimpleButton *self);
 void SimpleButton_ctor(SimpleButton *self, DisplayObject *upState, DisplayObject *overState, DisplayObject *downState, DisplayObject *hitTestState);
 SoundTransform *SimpleButton_get_soundTransform(SimpleButton *self);
 void SimpleButton_set_soundTransform(SimpleButton *self, SoundTransform *value);
+const char *SimpleButton_nativeHears(SimpleButton *self, As3List *own);
 bool SimpleButton_get_enabled(SimpleButton *self);
 void SimpleButton_set_enabled(SimpleButton *self, bool value);
 void SimpleButton_setSwfSounds(SimpleButton *self, As3List *sounds, Any start);
@@ -4112,6 +4124,7 @@ InteractiveObject *Stage_get_focus(Stage *self);
 void Stage_set_focus(Stage *self, InteractiveObject *value);
 NativeWindow *Stage_get_nativeWindow(Stage *self);
 bool Stage_holdsMethodsWeakly(Stage *self);
+const char *Stage_nativeHearsInput(Stage *self);
 void Stage_enterFrame(Stage *self);
 void Stage_setActive(Stage *self, bool on);
 void Stage_invalidate(Stage *self);
@@ -4252,11 +4265,13 @@ extern int32_t SwfClip_STILL;
 extern int32_t SwfClip_BAKE_MIN;
 extern int32_t SwfClip_CHUNK;
 extern int32_t SwfClip_BAKE_MAX;
+extern int32_t SwfClip_BAKE_SHOWN_MAX;
 extern int32_t SwfClip_EMPTY;
 extern int32_t SwfClip_EMPTY_SMALL;
 extern int32_t SwfClip_PAYS;
 extern int32_t SwfClip_BACK_OFF;
 extern int32_t SwfClip_bakes;
+extern int32_t SwfClip_bakedPixels;
 extern int32_t SwfClip_SPARES;
 extern int32_t SwfClip_cameBack;
 extern SwfPlace *SwfClip__read;
@@ -4267,8 +4282,8 @@ SwfClip *SwfClip_new(Sprite *target, SwfCharacter *c);
 void SwfClip_ctor(SwfClip *self, Sprite *target, SwfCharacter *c);
 bool SwfClip_draw(SwfClip *self, BitmapData *target, Matrix *m, ColorTransform *ct);
 void SwfClip_dropPictures(SwfClip *self);
-bool SwfClip_picture(SwfClip *self, SwfChunk *chunk, int32_t from, int32_t to, Number sx, Number sy);
-bool SwfClip_bake(SwfClip *self, SwfChunk *chunk, int32_t from, int32_t to, Number sx, Number sy);
+bool SwfClip_picture(SwfClip *self, SwfChunk *chunk, int32_t from, int32_t to, Number sx, Number sy, bool onStage);
+bool SwfClip_bake(SwfClip *self, SwfChunk *chunk, int32_t from, int32_t to, Number sx, Number sy, bool onStage);
 Number SwfClip_drawnArea(SwfClip *self, int32_t from, int32_t to);
 void SwfClip_show(SwfClip *self, int32_t frame);
 bool SwfClip_onlyPictures(SwfClip *self);
@@ -4898,6 +4913,7 @@ struct EventDispatcher {
 };
 extern const As3Class EventDispatcher_class;
 extern Any EventDispatcher__typeCounts;
+extern As3List *EventDispatcher_INPUT;
 EventDispatcher *EventDispatcher_new(void *target);
 bool EventDispatcher_hasAnyListener(const char *type);
 void EventDispatcher_ctor(EventDispatcher *self, void *target);
@@ -4909,6 +4925,7 @@ void EventDispatcher_fireListeners(EventDispatcher *self, Event *event, bool cap
 void EventDispatcher_fireOne(EventDispatcher *self, As3List *list, ListenerEntry *e, Event *event, bool capture);
 bool EventDispatcher_dispatchEvent(EventDispatcher *self, Event *event);
 bool EventDispatcher_hasEventListener(EventDispatcher *self, const char *type);
+const char *EventDispatcher_nativeHears(EventDispatcher *self, As3List *own);
 bool EventDispatcher_hasListeners(EventDispatcher *self);
 bool EventDispatcher_hasStrongListener(EventDispatcher *self, const char *type);
 bool EventDispatcher_willTrigger(EventDispatcher *self, const char *type);
@@ -5948,9 +5965,11 @@ struct TextField {
 	TEXTFIELD_FIELDS
 };
 extern const As3Class TextField_class;
+extern As3List *TextField_OWN;
 extern int32_t TextField__made;
 TextField *TextField_new(void);
 void TextField_ctor(TextField *self);
+const char *TextField_nativeHears(TextField *self, As3List *own);
 void TextField_startAs(TextField *self, TextField *t);
 TextFormat *TextField_get_defaultTextFormat(TextField *self);
 void TextField_set_defaultTextFormat(TextField *self, TextFormat *f);
@@ -7112,6 +7131,18 @@ static inline void *VF_DisplayObject_filterReach(const void *self)
 {
 	const GameVT *t = self != NULL ? GVT(self) : NULL;
 	return t != NULL && t->DisplayObject_filterReach != NULL ? t->DisplayObject_filterReach : (void *)DisplayObject_filterReach;
+}
+static inline const char * V_EventDispatcher_nativeHears(void *self, As3List *a0)
+{
+	AS3_SELF(self); /* Flash: TypeError #1009 */
+	const GameVT *t = GVT(self);
+	if (t != NULL && t->EventDispatcher_nativeHears != NULL) { return ((const char * (*)(void *, As3List *))t->EventDispatcher_nativeHears)(self, a0); }
+	return EventDispatcher_nativeHears((EventDispatcher *)self, a0);
+}
+static inline void *VF_EventDispatcher_nativeHears(const void *self)
+{
+	const GameVT *t = self != NULL ? GVT(self) : NULL;
+	return t != NULL && t->EventDispatcher_nativeHears != NULL ? t->EventDispatcher_nativeHears : (void *)EventDispatcher_nativeHears;
 }
 static inline DisplayObject * V_DisplayObjectContainer_mouseArea(void *self)
 {

@@ -2,11 +2,13 @@
 #include "../game.h"
 
 Any EventDispatcher__typeCounts = {.tag = ANY_T_NULL};
+As3List *EventDispatcher_INPUT;
 
 static const GameVT EventDispatcher_gvt = {
 	.EventDispatcher_addEventListener = (void *)EventDispatcher_addEventListener,
 	.EventDispatcher_removeEventListener = (void *)EventDispatcher_removeEventListener,
 	.EventDispatcher_eventParent = (void *)EventDispatcher_eventParent,
+	.EventDispatcher_nativeHears = (void *)EventDispatcher_nativeHears,
 	.EventDispatcher_dispatchEvent = (void *)EventDispatcher_dispatchEvent,
 	.EventDispatcher_holdsMethodsWeakly = (void *)EventDispatcher_holdsMethodsWeakly,
 	.IEventDispatcher_addEventListener = (void *)EventDispatcher_addEventListener,
@@ -291,6 +293,25 @@ bool EventDispatcher_hasEventListener(EventDispatcher *self, const char *type)
 	return false;
 }
 
+const char *EventDispatcher_nativeHears(EventDispatcher *self, As3List *own)
+{
+	int32_t i = 0;
+	As3List *list = NULL;
+	uint32_t _t1;
+	AS3_SELF(self);
+	if (any_is_null(self->_listeners)) {
+		return NULL;
+	}
+	for (i = 0; (int64_t)i < (int64_t)(List_length(AS3_NN(As3List *, EventDispatcher_INPUT))); i++) {
+		list = ((As3List *)any_to_obj(dyn_index_in(&EventDispatcher_class, self->_listeners, List_get(EventDispatcher_INPUT, i))));
+		if ((list != NULL) && (_t1 = List_length(AS3_NN(As3List *, list)), ((int64_t)_t1 > (int64_t)((((own != NULL) && (List_indexOf(AS3_NN(As3List *, own), List_get(EventDispatcher_INPUT, i)) >= 0)) ? 1 : 0))))) {
+			return any_coerce_str(List_get(EventDispatcher_INPUT, i));
+		}
+	}
+	return NULL;
+	return NULL;
+}
+
 /* was a listener ever added to it */
 bool EventDispatcher_hasListeners(EventDispatcher *self)
 {
@@ -347,4 +368,5 @@ void EventDispatcher_static_init(void)
 		return;
 	EventDispatcher_inited = true;
 	EventDispatcher__typeCounts = any_obj(Dict_new());
+	EventDispatcher_INPUT = LIST(any_str("keyDown"), any_str("keyUp"), any_str("mouseDown"), any_str("mouseMove"), any_str("mouseUp"), any_str("click"), any_str("doubleClick"), any_str("mouseOver"), any_str("mouseOut"), any_str("rollOver"), any_str("rollOut"), any_str("mouseWheel"), any_str("touchBegin"), any_str("touchMove"), any_str("touchEnd"), any_str("touchTap"));
 }

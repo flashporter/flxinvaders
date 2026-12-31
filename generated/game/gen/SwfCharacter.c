@@ -219,6 +219,7 @@ void SwfCharacter_soon(SwfCharacter *self, bool likely)
 void SwfCharacter_announce(SwfCharacter *self, bool likely, bool repeat)
 {
 	uint32_t notice = 0;
+	bool copyFirst = false;
 	int32_t n = 0;
 	int32_t i = 0;
 	const char *_t1;
@@ -241,15 +242,17 @@ void SwfCharacter_announce(SwfCharacter *self, bool likely, bool repeat)
 		self->_told = notice;
 		self->_likely = SwfCharacter_evictions;
 	}
-	if ((!repeat && self->halfSize) && (((self->_half == NULL) || (AS3_NN(SwfCharacter *, self->_half)->_picture == NULL)))) {
-		_t1 = AS3_CAT(SwfCharacter_files((SwfCharacter *)self), "_h"), NativePicture_soon(_t1, true);
+	/* (the one that the screen will show comes first: the copy, on a stage seen at half its size or less, @half_first) */
+	copyFirst = ((((self->kind == SwfCharacter_PICTURE) && self->halfSize) && (GraphicsRaster_shownScale() > 0)) && (GraphicsRaster_shownScale() <= 0.5));
+	if ((((!repeat || copyFirst)) && self->halfSize) && (((self->_half == NULL) || (AS3_NN(SwfCharacter *, self->_half)->_picture == NULL)))) {
+		_t1 = AS3_CAT(SwfCharacter_files((SwfCharacter *)self), "_h"), NativePicture_soon(_t1, (!copyFirst || likely));
 	}
 	if (self->halfTiles && (GraphicsRaster_shownScale() <= 0.5)) {
 		SwfCharacter_announce((SwfCharacter *)(SwfCharacter_halfGrid((SwfCharacter *)self)), likely, repeat);
 	}
 	if (self->kind == SwfCharacter_PICTURE) {
-		if (self->_picture == NULL) {
-			_t2 = SwfCharacter_files((SwfCharacter *)self), NativePicture_soon(_t2, likely);
+		if ((self->_picture == NULL) && !((repeat && copyFirst))) {
+			_t2 = SwfCharacter_files((SwfCharacter *)self), NativePicture_soon(_t2, (copyFirst || likely));
 		}
 	} else if (self->kind == SwfCharacter_TILED) {
 		/* Placement alone does not establish distant scale. Preserve */
@@ -302,7 +305,7 @@ void SwfCharacter_now(SwfCharacter *self)
 		SwfCharacter_now((SwfCharacter *)(SwfCharacter_halfGrid((SwfCharacter *)self)));
 	}
 	if (self->kind == SwfCharacter_PICTURE) {
-		if (self->_picture == NULL) {
+		if ((self->_picture == NULL) && !(((self->halfSize && (GraphicsRaster_shownScale() > 0)) && (GraphicsRaster_shownScale() <= 0.5)))) {
 			NativePicture_now(SwfCharacter_files((SwfCharacter *)self));
 		}
 	} else if (self->kind == SwfCharacter_TILED) {

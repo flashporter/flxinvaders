@@ -32,6 +32,7 @@ static const GameVT SimpleButton_gvt = {
 	.DisplayObject_contentPolygons = (void *)DisplayObject_contentPolygons,
 	.DisplayObject_drawContent = (void *)DisplayObject_drawContent,
 	.DisplayObject_filterReach = (void *)DisplayObject_filterReach,
+	.EventDispatcher_nativeHears = (void *)SimpleButton_nativeHears,
 	.InteractiveObject_tabByItself = (void *)SimpleButton_tabByItself,
 	.EventDispatcher_dispatchEvent = (void *)SimpleButton_dispatchEvent,
 	.EventDispatcher_holdsMethodsWeakly = (void *)EventDispatcher_holdsMethodsWeakly,
@@ -127,6 +128,14 @@ void SimpleButton_set_soundTransform(SimpleButton *self, SoundTransform *value)
 {
 	AS3_SELF(self);
 	AS3_STORE_FIELD(SoundTransform *, self, self->_soundTransform, SoundTransform_kept(value));
+}
+
+/* a button shows the pointer on it without any listener (EventDispatcher.nativeHears) */
+const char *SimpleButton_nativeHears(SimpleButton *self, As3List *own)
+{
+	AS3_SELF(self);
+	return (((self->_enabled && self->mouseEnabled) && (self->hitTestState != NULL)) ? "button" : SUPER(EventDispatcher_nativeHears((EventDispatcher *)self, own)));
+	return NULL;
 }
 
 bool SimpleButton_get_enabled(SimpleButton *self)
