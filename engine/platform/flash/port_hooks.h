@@ -83,12 +83,19 @@ void PortHooks_bar(BitmapData *dst, int x, int y, int w, int h, Number value, Nu
    text, as a FLASH_KEY_MOUSE key line with a label (flash_port.h); a touch anywhere else is the console button TOUCH of
    the key lines. Call it in PortHooks_drawBottom for each area, every time; true while it is touched. */
 bool PortHooks_touchArea(int x, int y, int w, int h, const char *label);
+/* true while the lower screen is touched; writes the stylus coordinates in 320x240 lower-screen pixels into *x and *y */
+bool PortHooks_stylus(int *x, int *y);
 /* This part of the lower screen stands for a part of the stage (in the SWF's own pixels): the stylus there is the mouse at
    that place. For buttons with pictures of their own, drawn here instead of above, and for a map to tap or to draw on. Call it
    every time as PortHooks_touchArea; the first area that has the touch takes it. True while it is touched. */
 bool PortHooks_touchStage(int x, int y, int w, int h, Number stageX, Number stageY, Number stageW, Number stageH);
 /* this key (flash.ui.Keyboard code) is down until the next picture: if (PortHooks_touchArea(..., "jump")) PortHooks_key(38); */
 void PortHooks_key(uint32_t keyCode);
+/* dispatches a MouseEvent.MOUSE_WHEEL event with this delta on the next frame (negative = zoom out, positive = zoom in) */
+void PortHooks_wheel(int delta);
+/* when true, the stage's 2D display list is hidden on the top screen (Stage3D stays visible) while still available to
+   PortHooks_bottomStage2d on the lower screen (clean dual-screen 3D HUD/UI separation) */
+void PortHooks_stage2dLowerOnly(bool on);
 /* The top screen shows this part of the stage (in the SWF's own pixels), as large as fits but never enlarged, instead of the
    whole of it: for what is left when a panel went to the lower screen. It stays until it is changed; w = 0: the whole. The part
    may reach past the stage (a picture as wide as the screen): what the game has there is then seen. */
@@ -98,6 +105,8 @@ void PortHooks_view(Number x, Number y, Number w, Number h);
    it in PortHooks_drawBottom every time it is wanted: from the first call on, dst is transparent and starts empty each frame,
    and the stage shows where nothing was drawn. For the stylus on it: PortHooks_touchStage with the same part. */
 void PortHooks_bottomStage(Number x, Number y, Number w, Number h);
+/* like PortHooks_bottomStage, but shows only the 2D display list (no Stage3D replay) over a dark slate background */
+void PortHooks_bottomStage2d(Number x, Number y, Number w, Number h);
 /* THE STAGE UNDER A LENS, a whole lower screen for a game that is played with the stylus on a large picture: the stage, and every part of it
    up to `most` times as large. The left hand has all of it beside the stylus, and so has the right one:
      Circle Pad, C-stick     moves over the stage (also while something is dragged with the stylus)
@@ -119,6 +128,10 @@ const StereoField *Port_stage3dShape(void); /* (the platform's) */
    wanted (from PortHooks_drawBottom); a frame without a call gives the mouse back to the stylus. A stylus on the stage
    comes first. */
 void PortHooks_pointer(Number x, Number y, bool down);
+/* Continuous analog mouse-drag driven by a stick (sx, sy in -1..1, y up): starts a drag at the centre of
+   [minX..maxX, minY..maxY], advances by (sx, -sy) * speed each frame, and seamlessly releases and re-anchors
+   at the centre near the bounds so 360-degree camera orbit never hits an edge. Yields automatically to stylus touch. */
+void PortHooks_dragStick(Number sx, Number sy, Number speed, Number minX, Number minY, Number maxX, Number maxY);
 /* the Circle Pad's position in this frame: x to the right, y up, each -1..1 (a recorded play keeps it: script.h stick).
    Its four directions are buttons too (CPAD_*, port.json keys); this is for a game that wants how far it is pushed */
 void PortHooks_circle(Number *x, Number *y);

@@ -5,6 +5,8 @@ static As3DynSite _dx1; /* a dynamic access's site */
 static As3DynSite _dx2; /* a dynamic access's site */
 static As3DynSite _dx3; /* a dynamic access's site */
 
+int32_t TextField__made = 0;
+
 static const GameVT TextField_gvt = {
 	.DisplayObject_contentRect = (void *)TextField_contentRect,
 	.DisplayObject_contentBox = (void *)TextField_contentBox,
@@ -2337,7 +2339,7 @@ Number TextField_sigOf(TextField *self, Number h)
 {
 	Number _t1;
 	AS3_SELF(self);
-	return DisplayObject_sigBase((DisplayObject *)self, ((_t1 = (h * 0.97), (_t1 + (V_DisplayObject_contentCacheKey(self) * 1.13))) + 5.7));
+	return DisplayObject_sigBase((DisplayObject *)self, ((_t1 = ((((h * 0.97) + (self->_lookId * 1.61803))) * 0.97), (_t1 + (V_DisplayObject_contentCacheKey(self) * 1.13))) + 5.7));
 	return NAN;
 }
 
@@ -2517,6 +2519,7 @@ void TextField_fields(TextField *self)
 	self->_anchor = 0;
 	self->_dragging = false;
 	self->_look = 0;
+	self->_lookId = ++TextField__made;
 }
 
 bool TextField_inited;

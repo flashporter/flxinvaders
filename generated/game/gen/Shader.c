@@ -28,6 +28,13 @@ void Shader_ctor(Shader *self, As3Bytes *code)
 	AS3_STORE_FIELD(As3Bytes *, self, self->_byteCode, code);
 }
 
+As3Bytes *Shader_get_byteCode(Shader *self)
+{
+	AS3_SELF(self);
+	return self->_byteCode;
+	return NULL;
+}
+
 void Shader_set_byteCode(Shader *self, As3Bytes *code)
 {
 	AS3_SELF(self);

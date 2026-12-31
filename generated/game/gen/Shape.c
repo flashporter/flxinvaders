@@ -205,7 +205,7 @@ Number Shape_sigOf(Shape *self, Number h)
 	Number _t1;
 	AS3_SELF(self);
 	if (self->_graphics != NULL) {
-		h = ((_t1 = (h * 0.97), (_t1 + (Graphics_contentKey((Graphics *)self->_graphics) * 1.13))) + 3.7);
+		h = ((_t1 = ((((h * 0.97) + (AS3_NN(Graphics *, self->_graphics)->lookId * 1.61803))) * 0.97), (_t1 + (Graphics_contentKey((Graphics *)self->_graphics) * 1.13))) + 3.7);
 	}
 	return DisplayObject_sigBase((DisplayObject *)self, h);
 	return NAN;

@@ -348,9 +348,9 @@ As3List *FlxU_getRGBA(uint32_t Color, As3List *Results)
 	if (Results == NULL) {
 		Results = List_new();
 	}
-	List_set(Results, 0, any_num(((AS3_SAR((int32_t)(Color), 16)) & 0xFF)));
-	List_set(Results, 1, any_num(((AS3_SAR((int32_t)(Color), 8)) & 0xFF)));
-	List_set(Results, 2, any_num(((int32_t)(Color) & 0xFF)));
+	List_setNum(Results, 0, ((AS3_SAR((int32_t)(Color), 16)) & 0xFF));
+	List_setNum(Results, 1, ((AS3_SAR((int32_t)(Color), 8)) & 0xFF));
+	List_setNum(Results, 2, ((int32_t)(Color) & 0xFF));
 	_t1 = Results, _t2 = ((Number)((AS3_SAR((int32_t)(Color), 24)) & 0xFF) / 255), List_setNum(_t1, 3, _t2);
 	return Results;
 	return NULL;
@@ -389,20 +389,20 @@ As3List *FlxU_getHSB(uint32_t Color, As3List *Results)
 	dmin = (((m > blue)) ? blue : m);
 	range = (dmax - dmin);
 	List_setNum(Results, 2, dmax);
-	List_set(Results, 1, any_num(0));
-	List_set(Results, 0, any_num(0));
+	List_setNum(Results, 1, 0);
+	List_setNum(Results, 0, 0);
 	if (dmax != 0) {
-		List_set(Results, 1, any_num(((Number)range / dmax)));
+		List_setNum(Results, 1, ((Number)range / dmax));
 	}
 	if (!any_eq(List_get(Results, 1), any_num(0))) {
 		if (red == dmax) {
-			List_set(Results, 0, any_num(((Number)((green - blue)) / range)));
+			List_setNum(Results, 0, ((Number)((green - blue)) / range));
 		} else if (green == dmax) {
-			List_set(Results, 0, any_num((2 + ((Number)((blue - red)) / range))));
+			List_setNum(Results, 0, (2 + ((Number)((blue - red)) / range)));
 		} else if (blue == dmax) {
-			List_set(Results, 0, any_num((4 + ((Number)((red - green)) / range))));
+			List_setNum(Results, 0, (4 + ((Number)((red - green)) / range)));
 		}
-		List_set(Results, 0, any_num((List_getNum(Results, 0) * 60)));
+		List_setNum(Results, 0, (List_getNum(Results, 0) * 60));
 		if (List_getNum(Results, 0) < 0) {
 			List_set(Results, 0, any_add(List_get(Results, 0), any_num(360)));
 		}

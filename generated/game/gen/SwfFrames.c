@@ -38,6 +38,9 @@ void SwfFrames_ctor(SwfFrames *self, As3Bytes *data, int32_t n, int32_t base)
 	int32_t k = 0;
 	int32_t at = 0;
 	int32_t flags = 0;
+	int32_t left = 0;
+	int32_t colours = 0;
+	int32_t numbers = 0;
 	int32_t end = 0;
 	Number _t1;
 	int32_t _t2;
@@ -73,7 +76,17 @@ void SwfFrames_ctor(SwfFrames *self, As3Bytes *data, int32_t n, int32_t base)
 					AS3_STORE_FIELD(As3List *, self, self->_filters, List_new());
 				}
 				List_push(AS3_NN(As3List *, self->_filtered), any_num(at));
-				List_push(AS3_NN(As3List *, self->_filters), any_obj(((SwfTimeline_inited ? (void)0 : SwfTimeline_static_init()), SwfTimeline_readFilters(data))));
+				/* Index the record without building its colour arrays, filters */
+				/* or string key until the placement is actually read. Each */
+				/* colour has RGB, alpha and ratio (4 + 4 + 1 bytes). */
+				List_push(AS3_NN(As3List *, self->_filters), any_obj(NULL));
+				for (left = (int32_t)(As3Bytes_readUnsignedByte(data)); left > 0; left--) {
+					AS3_NN(As3Bytes *, data)->position = (uint32_t)(((int64_t)(AS3_NN(As3Bytes *, data)->position) + 3));
+					/* kind, quality, flags */
+					colours = (int32_t)(As3Bytes_readUnsignedByte(data));
+					numbers = (int32_t)(As3Bytes_readUnsignedByte(data));
+					AS3_NN(As3Bytes *, data)->position = AS3_UINT((AS3_NN(As3Bytes *, data)->position + (((Number)colours * 9) + ((Number)numbers * 4))));
+				}
 				List_push(AS3_NN(As3List *, self->_after), any_num((int32_t)(uint32_t)(((int64_t)(AS3_NN(As3Bytes *, data)->position) - start))));
 			}
 		}
@@ -174,6 +187,9 @@ int32_t SwfFrames_read(SwfFrames *self, SwfPlace *e, int32_t at)
 	Number _t21;
 	SwfPlace *_t22;
 	Number _t23;
+	As3List *_t24;
+	int32_t _t25;
+	As3List *_t26;
 	AS3_SELF(self);
 	b = self->_bytes;
 	AS3_NN(As3Bytes *, b)->position = AS3_UINT(at);
@@ -213,6 +229,9 @@ int32_t SwfFrames_read(SwfFrames *self, SwfPlace *e, int32_t at)
 	AS3_STORE_FIELD(As3List *, AS3_NN(SwfPlace *, e), AS3_NN(SwfPlace *, e)->filters, NULL);
 	if ((flags & 32) != 0) {
 		k = SwfFrames_find(self->_filtered, at);
+		if (any_is_null(List_get(self->_filters, k))) {
+			_t24 = self->_filters, _t25 = k, _t26 = ((SwfTimeline_inited ? (void)0 : SwfTimeline_static_init()), SwfTimeline_readFilters(b)), List_set(_t24, _t25, any_obj(_t26));
+		}
 		AS3_STORE_FIELD(As3List *, AS3_NN(SwfPlace *, e), AS3_NN(SwfPlace *, e)->filters, ((As3List *)List_getObj(self->_filters, k)));
 		return AS3_INT(List_getNum(self->_after, k));
 	}

@@ -186,10 +186,11 @@ void Video_renderContent(Video *self, BitmapData *target, Matrix *m, ColorTransf
 Number Video_sigOf(Video *self, Number h)
 {
 	Number _t1;
+	Number _t2;
 	AS3_SELF(self);
 	Video_look((Video *)self);
 	if (self->_shown != NULL) {
-		h = ((_t1 = (h * 0.97), (_t1 + (NativePicture_gen((const BitmapData *)self->_shown) * 1.13))) + ((self->smoothing ? 17.0 : 0.0)));
+		h = ((_t2 = (((_t1 = (h * 0.97), (_t1 + (NativePicture_serial((const BitmapData *)self->_shown) * 1.61803)))) * 0.97), (_t2 + (NativePicture_gen((const BitmapData *)self->_shown) * 1.13))) + ((self->smoothing ? 17.0 : 0.0)));
 	}
 	return DisplayObject_sigBase((DisplayObject *)self, h);
 	return NAN;

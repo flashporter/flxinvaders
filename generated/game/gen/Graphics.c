@@ -5,6 +5,7 @@ static As3DynSite _dx1; /* a dynamic access's site */
 static As3DynSite _dx2; /* a dynamic access's site */
 static As3DynSite _dx3; /* a dynamic access's site */
 
+int32_t Graphics__made = 0;
 As3List *Graphics__scratchPts;
 As3List *Graphics_IDENTITY;
 As3List *Graphics_SOLID;
@@ -1011,8 +1012,8 @@ As3List *Graphics_boundsNow(Graphics *self, As3List *kept)
 			}
 			if (b == NULL) {
 				b = ((kept != NULL) ? kept : LIST_NUMS(0, 0, 0, 0));
-				List_set(b, 0, any_num((List_getNum(pts, i) - half)));
-				List_set(b, 1, any_num((any_to_num(List_getN(pts, (Number)(((int64_t)i + 1)))) - half)));
+				List_setNum(b, 0, (List_getNum(pts, i) - half));
+				List_setNum(b, 1, (any_to_num(List_getN(pts, (Number)(((int64_t)i + 1)))) - half));
 				List_set(b, 2, any_add(List_get(pts, i), any_num(half)));
 				List_set(b, 3, any_add(List_getN(pts, (Number)(((int64_t)i + 1))), any_num(half)));
 			} else {
@@ -1552,6 +1553,7 @@ void Graphics_fields(Graphics *self)
 	self->_y = 0;
 	self->_nonZero = false;
 	self->_version = 0;
+	self->lookId = ++Graphics__made;
 	self->_maskVersion = (-1);
 	self->_boundsVersion = (-1);
 	self->_askedVersion = (-1);

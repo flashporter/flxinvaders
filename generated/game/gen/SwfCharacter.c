@@ -35,6 +35,7 @@ bool SwfCharacter__changing = false;
 static const As3GcRef SwfCharacter_gcRefs[] = {
 	{(uint16_t)offsetof(SwfCharacter, areaBits), 0},
 	{(uint16_t)offsetof(SwfCharacter, regions), 0},
+	{(uint16_t)offsetof(SwfCharacter, _half), 0},
 	{(uint16_t)offsetof(SwfCharacter, _frames), 0},
 	{(uint16_t)offsetof(SwfCharacter, sounds), 0},
 	{(uint16_t)offsetof(SwfCharacter, labelNames), 0},
@@ -54,7 +55,7 @@ static const As3GcRef SwfCharacter_gcRefs[] = {
 const As3Class SwfCharacter_class = {
 	"SwfCharacter", NULL, (void *(*)(void))SwfCharacter_new,
 	.gcRefs = SwfCharacter_gcRefs,
-	.gcRefCount = 17,
+	.gcRefCount = 18,
 	.qualified = "flash.display::SwfCharacter",
 };
 
@@ -209,29 +210,64 @@ BitmapData *SwfCharacter_tile(SwfCharacter *self, int32_t index_)
 
 void SwfCharacter_soon(SwfCharacter *self, bool likely)
 {
+	AS3_SELF(self);
+	SwfCharacter_announce((SwfCharacter *)self, likely, false);
+}
+
+/* A repeated placement confirms imminent pages. Sending the whole */
+/* speculative grid again can evict unrelated upcoming requests. */
+void SwfCharacter_announce(SwfCharacter *self, bool likely, bool repeat)
+{
+	uint32_t notice = 0;
 	int32_t n = 0;
 	int32_t i = 0;
 	const char *_t1;
-	int32_t _t2;
+	const char *_t2;
 	const char *_t3;
+	int32_t _t4;
+	const char *_t5;
 	AS3_SELF(self);
-	if ((self->_told == SwfCharacter_evictions) || ((likely && (self->_likely == SwfCharacter_evictions)))) {
-		return;
-	}
 	if (likely) {
+		if (self->_likely == SwfCharacter_evictions) {
+			return;
+		}
 		self->_likely = SwfCharacter_evictions;
 	} else {
-		self->_told = SwfCharacter_evictions;
+		notice = NativePicture_hintStamp(self->_told, SwfCharacter_evictions);
+		if ((int64_t)notice == (int64_t)0) {
+			return;
+		}
+		/* Stamp before descending into nested clips (including cycles). */
+		self->_told = notice;
+		self->_likely = SwfCharacter_evictions;
+	}
+	if ((!repeat && self->halfSize) && (((self->_half == NULL) || (AS3_NN(SwfCharacter *, self->_half)->_picture == NULL)))) {
+		_t1 = AS3_CAT(SwfCharacter_files((SwfCharacter *)self), "_h"), NativePicture_soon(_t1, true);
+	}
+	if (self->halfTiles && (GraphicsRaster_shownScale() <= 0.5)) {
+		SwfCharacter_announce((SwfCharacter *)(SwfCharacter_halfGrid((SwfCharacter *)self)), likely, repeat);
 	}
 	if (self->kind == SwfCharacter_PICTURE) {
 		if (self->_picture == NULL) {
-			_t1 = SwfCharacter_files((SwfCharacter *)self), NativePicture_soon(_t1, likely);
+			_t2 = SwfCharacter_files((SwfCharacter *)self), NativePicture_soon(_t2, likely);
 		}
 	} else if (self->kind == SwfCharacter_TILED) {
-		n = AS3_INT((_t2 = (AS3_SAR((int32_t)(uint32_t)((((int64_t)(AS3_INT(self->width)) + 255))), 8)), ((Number)_t2 * (AS3_SAR((int32_t)(uint32_t)((((int64_t)(AS3_INT(self->height)) + 255))), 8)))));
+		/* Placement alone does not establish distant scale. Preserve */
+		/* the first prediction, then renew only a sampled overview. */
+		if ((self->quarter && (self->_picture == NULL)) && ((!repeat || (self->_drawn != 0)))) {
+			_t3 = SwfCharacter_files((SwfCharacter *)self), NativePicture_soon(_t3, likely);
+		}
+		n = AS3_INT((_t4 = (AS3_SAR((int32_t)(uint32_t)((((int64_t)(AS3_INT(self->width)) + 255))), 8)), ((Number)_t4 * (AS3_SAR((int32_t)(uint32_t)((((int64_t)(AS3_INT(self->height)) + 255))), 8)))));
+		if ((repeat && (n > 8)) && !self->_reduced) {
+			return;
+		}
 		for (i = 0; i < n; i++) {
-			if (SwfCharacter_away((SwfCharacter *)self, i)) {
-				_t3 = AS3_CAT(SwfCharacter_files((SwfCharacter *)self), "_", as3_num_str(i)), NativePicture_soon(_t3, likely);
+			/* A large grid usually shows only a few of its pages. Leave */
+			/* room for placed pictures from the next scene. At stage */
+			/* scale the reduced grid itself can be the placed picture. */
+			/* Preserve its priority while full-size pages stay optional. */
+			if (SwfCharacter_away((SwfCharacter *)self, i) && (((self->regions == NULL) || (AS3_INT(any_to_num(List_getN(self->regions, (((Number)i * 2) + 1)))) != 0)))) {
+				_t5 = AS3_CAT(SwfCharacter_files((SwfCharacter *)self), "_", as3_num_str(i)), NativePicture_soon(_t5, (likely || (((n > 8) && !self->_reduced))));
 			}
 		}
 	} else if (self->kind == SwfCharacter_TIMELINE) {
@@ -259,6 +295,12 @@ void SwfCharacter_now(SwfCharacter *self)
 	int32_t i = 0;
 	int32_t _t1;
 	AS3_SELF(self);
+	if (self->halfSize && (((self->_half == NULL) || (AS3_NN(SwfCharacter *, self->_half)->_picture == NULL)))) {
+		NativePicture_now(AS3_CAT(SwfCharacter_files((SwfCharacter *)self), "_h"));
+	}
+	if (self->halfTiles && (GraphicsRaster_shownScale() <= 0.5)) {
+		SwfCharacter_now((SwfCharacter *)(SwfCharacter_halfGrid((SwfCharacter *)self)));
+	}
 	if (self->kind == SwfCharacter_PICTURE) {
 		if (self->_picture == NULL) {
 			NativePicture_now(SwfCharacter_files((SwfCharacter *)self));
@@ -266,11 +308,52 @@ void SwfCharacter_now(SwfCharacter *self)
 	} else if (self->kind == SwfCharacter_TILED) {
 		n = AS3_INT((_t1 = (AS3_SAR((int32_t)(uint32_t)((((int64_t)(AS3_INT(self->width)) + 255))), 8)), ((Number)_t1 * (AS3_SAR((int32_t)(uint32_t)((((int64_t)(AS3_INT(self->height)) + 255))), 8)))));
 		for (i = 0; i < n; i++) {
-			if (SwfCharacter_away((SwfCharacter *)self, i)) {
+			if (SwfCharacter_away((SwfCharacter *)self, i) && (((self->regions == NULL) || (AS3_INT(any_to_num(List_getN(self->regions, (((Number)i * 2) + 1)))) != 0)))) {
 				NativePicture_now(AS3_CAT(SwfCharacter_files((SwfCharacter *)self), "_", as3_num_str(i)));
 			}
 		}
 	}
+}
+
+/* The exact clipped grid is known at draw time. Reorder only existing */
+/* requests and leave the first cold tile for the caller. Bound both */
+/* the scan and the number of path strings created on a busy frame. */
+int32_t SwfCharacter_promoteVisible(SwfCharacter *self, int32_t left, int32_t right, int32_t top, int32_t bottom, int32_t cols)
+{
+	int32_t count = 0;
+	int32_t visited = 0;
+	bool first = false;
+	const char *prefix = NULL;
+	int32_t y = 0;
+	int32_t x = 0;
+	int32_t cell = 0;
+	AS3_SELF(self);
+	count = 0;
+	visited = 0;
+	first = true;
+	prefix = NULL;
+	for (y = top; y <= bottom; y++) {
+		for (x = left; x <= right; x++) {
+			if ((++visited > 24) || (count >= 6)) {
+				return count;
+			}
+			cell = AS3_INT((((Number)y * cols) + x));
+			if (!(SwfCharacter_away((SwfCharacter *)self, cell)) || (((self->regions != NULL) && (AS3_INT(any_to_num(List_getN(self->regions, (((Number)cell * 2) + 1)))) == 0)))) {
+				continue;
+			}
+			if (first) {
+				first = false;
+				continue;
+			}
+			if (prefix == NULL) {
+				prefix = AS3_CAT(SwfCharacter_files((SwfCharacter *)self), "_");
+			}
+			NativePicture_promote(AS3_CAT(as3_str_or_empty(prefix), as3_num_str(cell)));
+			count++;
+		}
+	}
+	return count;
+	return 0;
 }
 
 void SwfCharacter_placed(As3List *places, bool likely)
@@ -309,16 +392,18 @@ void SwfCharacter_placedOn(SwfCharacter *self, int32_t frame, bool likely)
 /* what the frames from..to - 1 (0-based) of this timeline place */
 void SwfCharacter_look(SwfCharacter *self, int32_t from, int32_t to)
 {
+	uint32_t notice = 0;
 	int32_t f = 0;
 	AS3_SELF(self);
-	if (self->_looked == SwfCharacter_evictions) {
+	notice = NativePicture_hintStamp(self->_looked, SwfCharacter_evictions);
+	if ((int64_t)notice == (int64_t)0) {
 		return;
 	}
 	for (f = from; f < to; f++) {
 		SwfCharacter_placedOn((SwfCharacter *)self, f, false);
 	}
 	if ((from <= 1) && (to == AS3_NN(SwfFrames *, SwfCharacter_get_frames(self))->length)) {
-		self->_looked = SwfCharacter_evictions;
+		self->_looked = notice;
 	}
 }
 
@@ -490,8 +575,37 @@ As3List *SwfCharacter_solidRect(SwfCharacter *self)
 /* (SwfTimeline.addMovie), named by the id in that SWF */
 const char *SwfCharacter_files(SwfCharacter *self)
 {
+	const char *path = NULL;
 	AS3_SELF(self);
-	return AS3_CAT(as3_str_or_empty(((SwfTimeline_inited ? (void)0 : SwfTimeline_static_init()), SwfTimeline_folderOf(self->id))), as3_num_str(((self->id & 0xFFFF))));
+	path = AS3_CAT(as3_str_or_empty(((SwfTimeline_inited ? (void)0 : SwfTimeline_static_init()), SwfTimeline_folderOf(self->id))), as3_num_str(((self->id & 0xFFFF))));
+	return (self->_reduced ? AS3_CAT(path, "_h") : path);
+	return NULL;
+}
+
+/* Give each resolution its own entry in the ordinary picture eviction list. */
+SwfCharacter *SwfCharacter_halfGrid(SwfCharacter *self)
+{
+	SwfCharacter *_t1;
+	SwfCharacter *_t2;
+	AS3_SELF(self);
+	if (self->_half == NULL) {
+		AS3_STORE_FIELD(SwfCharacter *, self, self->_half, SwfCharacter_new());
+		AS3_NN(SwfCharacter *, self->_half)->id = self->id;
+		AS3_NN(SwfCharacter *, self->_half)->_reduced = true;
+	}
+	if (self->halfTiles && (AS3_NN(SwfCharacter *, self->_half)->width == 0)) {
+		AS3_NN(SwfCharacter *, self->_half)->kind = SwfCharacter_TILED;
+		_t1 = self->_half, AS3_NN(SwfCharacter *, _t1)->width = ceil(((Number)self->width / 2));
+		_t2 = self->_half, AS3_NN(SwfCharacter *, _t2)->height = ceil(((Number)self->height / 2));
+	}
+	return self->_half;
+	return NULL;
+}
+
+BitmapData *SwfCharacter_halfPicture(SwfCharacter *self)
+{
+	AS3_SELF(self);
+	return SwfCharacter_picture((SwfCharacter *)(SwfCharacter_halfGrid((SwfCharacter *)self)));
 	return NULL;
 }
 
@@ -555,8 +669,9 @@ bool SwfCharacter_urgent(void)
 	return false;
 }
 
-void SwfCharacter_sweep(bool low)
+void SwfCharacter_sweep(bool low, bool pressure)
 {
+	int32_t stale = 0;
 	int32_t n = 0;
 	int32_t i = 0;
 	SwfCharacter *c = NULL;
@@ -568,11 +683,15 @@ void SwfCharacter_sweep(bool low)
 	if (!low) {
 		return;
 	}
-	SwfCharacter_rest(240);
+	/* Heavy transitions can allocate a whole scene in less than */
+	/* eight sweeps. Retire unused pictures before a forced collection */
+	/* has to spill live canvases to the card. Retain recent frames. */
+	stale = (pressure ? 2 : SwfCharacter_STALE);
+	SwfCharacter_rest((pressure ? 64 : 240));
 	n = 0;
 	for (i = 0; (int64_t)i < (int64_t)(List_length(AS3_NN(As3List *, SwfCharacter__kept))); i++) {
 		c = AS3_ITEM_TO(SwfCharacter *, List_get(SwfCharacter__kept, i), List_getObj(SwfCharacter__kept, i), &SwfCharacter_class);
-		if ((((int64_t)SwfCharacter__now - (AS3_NN(SwfCharacter *, c)->_shown)) > SwfCharacter_STALE) && !(AS3_NN(SwfCharacter *, c)->_rests)) {
+		if ((((int64_t)SwfCharacter__now - (AS3_NN(SwfCharacter *, c)->_shown)) > stale) && !(AS3_NN(SwfCharacter *, c)->_rests)) {
 			_t1 = c, AS3_NN(SwfCharacter *, _t1)->_rests = NativePicture_rest(AS3_NN(SwfCharacter *, c)->_picture);
 			if (!(AS3_NN(SwfCharacter *, c)->_rests)) {
 				AS3_STORE_FIELD(BitmapData *, AS3_NN(SwfCharacter *, c), AS3_NN(SwfCharacter *, c)->_picture, NULL);
@@ -584,6 +703,10 @@ void SwfCharacter_sweep(bool low)
 	if ((int64_t)n < (int64_t)(List_length(AS3_NN(As3List *, SwfCharacter__kept)))) {
 		List_setLength(SwfCharacter__kept, AS3_UINT(n), ANY_UNDEF);
 		SwfCharacter_evictions++;
+	}
+	if (pressure) {
+		while ((SwfCharacter_pixels > 0) && SwfCharacter_evict(32)) {
+		}
 	}
 	while (SwfCharacter_pixels > ((Number)3145728 / 2)) {
 		if (!(SwfCharacter_evict(1))) {
@@ -600,6 +723,10 @@ void SwfCharacter_fields(SwfCharacter *self)
 	self->areaHeight = 0;
 	self->end = 0;
 	self->offset = 0;
+	self->halfSize = false;
+	self->halfTiles = false;
+	self->_reduced = false;
+	self->quarter = false;
 	self->base = 0;
 	self->frameCount = 0;
 	self->x = 0;

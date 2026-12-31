@@ -19,11 +19,13 @@
  * thread, one after the other while the game goes on (Media3ds_frame), any other when it is played (dsp_ready). Anodyne
  * makes its 147 sounds at the start: reading 5 MB of them took a third of that wait (2026-12-04). */
 #include <3ds.h>
+#include "platform/3ds/clock3ds.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "../../flash/media.h"
 #include "gpu3ds.h"
+#include "../common/frame_trace.h"
 void as3_gc_skip_root(const void *start, size_t bytes); /* as3/as3gc.c */
 
 #define MAX_SOUNDS 512 /* distinct sound files (Anodyne has 147; 48 left every later one silent) */
@@ -62,7 +64,7 @@ typedef struct LoadedSound {
 	/* in linear memory (channel c at data + c * dataBytes for .dsp), NULL when streamed */
 	uint8_t *data;
 	size_t dataSize;   /* the bytes of data (also after they were given back: Media3ds_giveOne), 0 = always streamed */
-	u64 usedMs;        /* osGetTime when it was last played or stopped */
+	u64 usedMs;        /* clock_ms when it was last played or stopped */
 } LoadedSound;
 
 typedef struct Voice {
@@ -82,7 +84,7 @@ typedef struct Voice {
 	uint32_t consumed; /* samples played to the end of their buffer (from the start position on) */
 	bool queued[2];
 	/* a streamed slot read by the reader thread (READ_*): what to read, and how far it is */
-	u64 endMs;         /* osGetTime when it was stopped last */
+	u64 endMs;         /* clock_ms when it was stopped last */
 	volatile int io[2];
 	uint32_t ioFrame[2], ioFrames[2], ioFirst[2], ioCount[2];
 	uint32_t gen;      /* a handle is gen * MAX_VOICES + slot: a reused slot leaves old handles stale */
@@ -420,7 +422,9 @@ static bool sound_prepare(LoadedSound *s)
 		}
 	}
 	if (ok && needData) {
+		FT_START(ftBuffer, FT_SOUND_BUFFER, 0, 0, s->dataSize, 0);
 		uint8_t *data = Gpu3ds_linearAlloc(s->dataSize);
+		FT_STOP(ftBuffer, data ? FT_OK : FT_FAILED, data ? s->dataSize : 0);
 		if (data != NULL && fseek(f, s->adpcm ? (long)s->dataOffset : 0, SEEK_SET) == 0 &&
 			fread(data, 1, s->dataSize, f) == s->dataSize) {
 			DSP_FlushDataCache(data, (u32)s->dataSize);
@@ -518,7 +522,7 @@ static int fromPcm_now(FlashPcmRead read, void *from, uint32_t samples, int chan
 		return -1;
 	}
 	int id = -1;
-	u64 now = osGetTime();
+	u64 now = clock_ms();
 	for (int i = 0; i < soundCount; i++) {
 		if (!sounds[i].made || sound_playing(i)) {
 			continue;
@@ -548,7 +552,7 @@ static int fromPcm_now(FlashPcmRead read, void *from, uint32_t samples, int chan
 			break;
 		}
 		s->samples = samples / step;
-		s->dataBytes = s->samples * 2;
+		s->dataBytes = (s->samples * 2 + 3) & ~3u; /* the DSP reads a buffer from a multiple of 4 (play_now) */
 		s->dataSize = (size_t)s->dataBytes * (size_t)channels;
 		if (s->samples == 0 || (s->data = Gpu3ds_linearAlloc(s->dataSize)) != NULL) {
 			break;
@@ -589,6 +593,15 @@ static int fromPcm_now(FlashPcmRead read, void *from, uint32_t samples, int chan
 	return id;
 }
 
+/* The DSP goes from the old volume to the new one within a DSP frame, by their difference as a signed 16-bit number with 15
+   bits after the point: a rise of exactly 1.0 is -1.0 there, and the sound was up to twice as loud for ~5 ms when a mute was
+   switched off (as Azahar's DSP emulation has it). One step below 1 the difference is right. */
+static float mix_volume(Number volume)
+{
+	const float most = 32767.0f / 32768.0f;
+	return volume > most && volume <= 1 ? most : (float)volume;
+}
+
 static void apply_mix(int voice)
 {
 	Voice *vo = &voices[voice];
@@ -598,7 +611,7 @@ static void apply_mix(int voice)
 	if (pan < -1) { pan = -1; }
 	if (pan > 1) { pan = 1; }
 	/* SoundTransform.pan: -1 left .. 1 right, linear like Flash */
-	float left = (float)(volume * (pan > 0 ? 1 - pan : 1)), right = (float)(volume * (pan < 0 ? 1 + pan : 1));
+	float left = mix_volume(volume * (pan > 0 ? 1 - pan : 1)), right = mix_volume(volume * (pan < 0 ? 1 + pan : 1));
 	for (int c = 0; c < vo->nch; c++) {
 		float mix[12] = {0};
 		if (vo->nch == 1) {
@@ -741,7 +754,7 @@ static void release_channels(Voice *vo)
    voice that plays nothing (GIVE_AFTER_MS after its end) */
 static bool giveOne_now(void)
 {
-	u64 now = osGetTime();
+	u64 now = clock_ms();
 	LoadedSound *oldest = NULL;
 	for (int i = 0; i < soundCount; i++) {
 		LoadedSound *s = &sounds[i];
@@ -899,7 +912,7 @@ static int play_now(int soundId, Number startTimeMs, int32_t loops, Number volum
 			chn[got++] = c;
 		}
 	Voice *vo = &voices[v];
-	s->usedMs = osGetTime();
+	s->usedMs = clock_ms();
 	vo->streamed = s->data == NULL;
 	if (vo->streamed) {
 		vo->endMs = s->usedMs; /* (the room made for its last buffers is not its first ones: giveOne_now) */
@@ -926,6 +939,10 @@ static int play_now(int soundId, Number startTimeMs, int32_t loops, Number volum
 	}
 	if (s->adpcm) { /* ADAPTATION: a .dsp starts at a saved decoder state: up to 896 samples (27 ms) early */
 		start -= start % (s->ctxStep * 14);
+	} else {
+		/* the DSP reads a buffer from the multiple of 4 at or below its address: an odd sample would begin there anyway, and
+		   the buffer end one sample early (as Azahar's DSP emulation has it) */
+		start &= ~1u;
 	}
 	vo->gen++;
 	vo->seq = ++playSeq;
@@ -974,7 +991,7 @@ static void stop_now(int voice)
 		vo->file = NULL;
 	}
 	if (vo->used) {
-		vo->endMs = sounds[vo->sound].usedMs = osGetTime();
+		vo->endMs = sounds[vo->sound].usedMs = clock_ms();
 	}
 	vo->used = false;
 }
@@ -1105,17 +1122,42 @@ static void media_unlock(void)
 	RecursiveLock_Unlock(&mediaLock);
 }
 
+/* the time the game's thread spent in here, its waits for the lock too (main_3ds.c: the slow frame's line). The files of the
+   sounds were in no counter: Anodyne stood still for 6.2 s on a real New 3DS where its scene opens, 0.2 s in Azahar, and the
+   log named 0.13 s of it (2026-12-31) */
+uint64_t Media3ds_frameUs;
+uint32_t Media3ds_frameCalls;
+static int gameDepth; /* (making room in the linear memory calls giveOne from inside a load) */
+static u64 gameSince;
+static void game_lock(void)
+{
+	u64 since = svcGetSystemTick();
+	media_lock();
+	if (gameDepth++ == 0) {
+		gameSince = since;
+		Media3ds_frameCalls++;
+	}
+}
+
+static void game_unlock(void)
+{
+	if (--gameDepth == 0) {
+		Media3ds_frameUs += (uint64_t)((double)(svcGetSystemTick() - gameSince) * (1000000.0 / SYSCLOCK_ARM11));
+	}
+	media_unlock();
+}
+
 /* the game's thread polled the sounds */
 static void polled(void)
 {
-	lastPollMs = osGetTime();
+	lastPollMs = clock_ms();
 }
 
 /* NDSP's thread, every DSP frame: only a look at the clock */
 static void guard_callback(void *data)
 {
 	(void)data;
-	u64 now = osGetTime();
+	u64 now = clock_ms();
 	if (now - lastPollMs >= GUARD_AFTER_MS && now - lastGuardMs >= GUARD_EVERY_MS) {
 		lastGuardMs = now;
 		LightEvent_Signal(&guardWake);
@@ -1131,7 +1173,7 @@ static void guard_main(void *arg)
 			break;
 		}
 		media_lock();
-		if (osGetTime() - lastPollMs >= GUARD_AFTER_MS) { /* (the game's thread may have polled since the signal) */
+		if (clock_ms() - lastPollMs >= GUARD_AFTER_MS) { /* (the game's thread may have polled since the signal) */
 			bool any = false;
 			for (int v = 0; v < MAX_VOICES; v++)
 				if (voices[v].used && voices[v].nch > 0) {
@@ -1144,6 +1186,14 @@ static void guard_main(void *arg)
 		}
 		media_unlock();
 	}
+}
+
+/* a share of the Old 3DS's system core for this program: the 30 % that cia.rsf's MaxCpu allows, and 50 where it may be more
+   (.3dsx). Above the program's limit a console refuses and Azahar only says yes; both keep the share from before */
+static bool system_core(void)
+{
+	bool some = R_SUCCEEDED(APT_SetAppCpuTimeLimit(30));
+	return R_SUCCEEDED(APT_SetAppCpuTimeLimit(50)) || some;
 }
 
 /* at the first play. Above the game's thread, so that it runs while that thread is busy; on the New 3DS on the fourth
@@ -1164,7 +1214,7 @@ static void guard_start(void)
 	APT_CheckNew3DS(&isNew);
 	if (isNew) {
 		guard = threadCreate(guard_main, NULL, 16 * 1024, prio, 2, false);
-	} else if (R_SUCCEEDED(APT_SetAppCpuTimeLimit(50))) {
+	} else if (system_core()) {
 		/* the Old 3DS's system core #1 (sm63_3ds music.c): the guard runs through a long game frame there
 		   without taking CPU from the game's own core */
 		guard = threadCreate(guard_main, NULL, 16 * 1024, prio, 1, false);
@@ -1195,95 +1245,103 @@ void Media3ds_frame(void)
 {
 	/* names, paths, malloc and linear memory: no block (as3gc.c). Here, not at the first sound: a program without one had
 	   its 240 KB scanned at every minor collection, 1.5 ms of 3 (Azahar, 2026-12-17) */
-	media_lock();
+	game_lock();
 	polled();
 	frame_now();
-	media_unlock();
+	game_unlock();
 }
 
 int FlashMediaBackend_load(const char *embedName, Number *lengthMs)
 {
-	media_lock();
+	FT_START(ftLoad, FT_MEDIA_LOAD, 0, 0, 0, 0);
+	FT_START(ftLock, FT_MEDIA_LOCK, 0, 0, 0, 0);
+	game_lock();
+	FT_STOP(ftLock, FT_OK, 0);
 	int id = load_now(embedName, lengthMs);
-	media_unlock();
+	game_unlock();
+	FT_STOP(ftLoad, id < 0 ? FT_FAILED : FT_OK, id < 0 ? 0 : (uint32_t)id);
 	return id;
 }
 
 int FlashMediaBackend_fromPcm(FlashPcmRead read, void *from, uint32_t samples, int channels, uint32_t rate, Number *lengthMs)
 {
-	media_lock();
+	game_lock();
 	int id = fromPcm_now(read, from, samples, channels, rate, lengthMs);
-	media_unlock();
+	game_unlock();
 	return id;
 }
 
 void FlashMediaBackend_refreshMix(void)
 {
-	media_lock();
+	game_lock();
 	refreshMix_now();
-	media_unlock();
+	game_unlock();
 }
 
 bool Media3ds_giveOne(void)
 {
-	media_lock();
+	game_lock();
 	bool gave = giveOne_now();
-	media_unlock();
+	game_unlock();
 	return gave;
 }
 
 int FlashMediaBackend_play(int soundId, Number startTimeMs, int32_t loops, Number volume, Number pan)
 {
-	media_lock();
+	FT_START(ftPlay, FT_MEDIA_PLAY, (uint32_t)soundId + 1, 0, 0, MAX_VOICES);
+	FT_START(ftLock, FT_MEDIA_LOCK, 0, 0, 0, 0);
+	game_lock();
+	FT_STOP(ftLock, FT_OK, 0);
 	polled();
 	int v = play_now(soundId, startTimeMs, loops, volume, pan);
 	if (v >= 0) {
 		guard_start();
 	}
-	media_unlock();
+	game_unlock();
+	FT_STOP(ftPlay, v < 0 ? FT_FAILED : FT_OK, v < 0 ? 0 : (uint32_t)v);
 	return v;
 }
 
 void FlashMediaBackend_stop(int voice)
 {
-	media_lock();
+	game_lock();
 	int v = slot_of_handle(voice);
 	if (v >= 0) {
 		stop_now(v);
 	}
-	media_unlock();
+	game_unlock();
 }
 
 void FlashMediaBackend_setTransform(int voice, Number volume, Number pan)
 {
-	media_lock();
+	game_lock();
 	setTransform_now(slot_of_handle(voice), volume, pan);
-	media_unlock();
+	game_unlock();
 }
 
 Number FlashMediaBackend_position(int voice)
 {
-	media_lock();
+	game_lock();
 	polled();
 	int v = slot_of_handle(voice);
 	Number ms = v >= 0 ? position_now(v) : 0;
-	media_unlock();
+	game_unlock();
 	return ms;
 }
 
 bool FlashMediaBackend_finished(int voice)
 {
-	media_lock();
+	game_lock();
 	polled();
 	int v = slot_of_handle(voice);
 	bool over = v < 0 ? true : poll_voice(v, true);
-	media_unlock();
+	game_unlock();
 	return over;
 }
 
 void Media3ds_report(char *out, size_t size)
 {
-	media_lock();
+	game_lock();
 	report_now(out, size);
-	media_unlock();
+	game_unlock();
 }

@@ -221,8 +221,12 @@ void *as3_gc_grow(void *p, size_t size); /* a bigger Any block (a list's items) 
    5 MB that the next 5 MB could not wait for). Does nothing for a small block, or while a marking goes on (its
    index lists the block): the collection frees those. No weak cell may point to p */
 void as3_gc_drop(void *p);
+/* Same ownership rules as drop. During urgent packing, true means the waiting
+   block is already secured. Return from the hook immediately in that case. */
+bool as3_gc_dropForRequest(void *p);
 void as3_gc_set_finalizer(void *p, void (*finalize)(void *)); /* called before the collector frees it */
 void as3_gc_add_root(const void *start, size_t bytes);         /* platform: global variables */
+size_t as3_gc_root_bytes(void); /* of the global variables, how much every collection reads */
 void as3_gc_skip_root(const void *start, size_t bytes);        /* a global table with no pointer to a block: not scanned (a large one: AS3_PLAIN, plain.h) */
 #define AS3_SKIP_ROOT_ONCE(table) do { static bool _as3_sr_; if (!_as3_sr_) { _as3_sr_ = true; as3_gc_skip_root((table), sizeof(table)); } } while (0)
 void as3_gc_set_stack_base(const void *base);                   /* platform: a local of main() */

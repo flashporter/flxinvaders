@@ -444,6 +444,7 @@ void BitmapData_packIdle(void);
    draws the sheets of a dungeon, 960x960 each, in one frame: OUT OF MEMORY at the sixth with 64 MB (Azahar, 2026-12-23; T: @pack_urgent) */
 uint32_t BitmapData_packUrgent(void);
 extern uint32_t BitmapData_smoothLooked; /* tests: pixels of smoothed drawings that were looked at one by one */
+extern uint32_t BitmapData_turnedLooked; /* tests: the same of turned drawings without smoothing */
 extern uint32_t BitmapData_fineRows; /* tests: rows of squares counted or written (packed_fine.h) */
 /* before that: pictures that were unpacked to be drawn or read, whose packed form is still there and right, lose their pixels: at
    once, without a file or any work. Happy Wheels draws its level's 56 pictures of 256x256 into its backdrops: 14 MB of pixels that
@@ -607,6 +608,8 @@ void Gpu_sourceWritten(struct BitmapData *bd);
    draws a figure into each of its sheets of 960x960 at each of 62 frames and shows them, 560 ms of uploads a frame (Azahar, 2026-12-23) */
 bool BitmapData_changedSince(const struct BitmapData *bd, uint32_t since, int32_t box[4]);
 void BitmapData_boxSeen(struct BitmapData *bd);
+/* Refine x0 and x1 for the eight rows from y, if the last copy is the only change. */
+bool BitmapData_copyBand(const struct BitmapData *bd, uint32_t since, int32_t y, int32_t box[4]);
 /* for code that writes a whole picture by itself: its pixels, its own, and every part of it told as changed */
 uint32_t *BitmapData_rewrite(struct BitmapData *bd);
 void BitmapData_changedIn(struct BitmapData *bd, uint32_t before, int32_t x0, int32_t y0, int32_t x1, int32_t y1);
@@ -842,6 +845,12 @@ static inline BitmapData *NativePicture_load(const char *path) { return Embed_bi
    in one frame: 120 of 166 ms in Azahar (2026-12-18). True: a file was read */
 void Embed_ahead(const char *embedName);
 bool Embed_readAhead(void);
+/* A worker can hand over one complete native picture. True transfers the
+   malloc block. Borrowed views are valid only until the next cache change. */
+bool Embed_accept(const char *name, void *data, size_t bytes);
+bool Embed_pending(int index, BitmapData *view);
+extern uint32_t Embed_delivered; /* files from the worker taken without a copy */
+extern uint32_t Embed_epoch; /* invalidates retained texture keys on restart */
 static inline void NativePicture_ahead(const char *path) { Embed_ahead(path); }
 /* a picture that will be shown within seconds (SwfClip.look: the timeline's next frames): read before those of Embed_ahead,
    in the order asked, and kept until it is shown (Embed_cacheBytes at most in all, beside the cache). Lume's rooms read 70 to
@@ -850,6 +859,9 @@ void Embed_soon(const char *embedName, bool likely); /* likely: some time; after
 static inline void NativePicture_soon(const char *path, bool likely) { Embed_soon(path, likely); }
 void Embed_now(const char *embedName); /* it is placed in this frame and will be asked for when the frame is drawn: another core may read it till then */
 static inline void NativePicture_now(const char *path) { Embed_now(path); }
+uint32_t NativePicture_hintStamp(uint32_t previous, uint32_t evictions); /* SwfCharacter repeat suppression only */
+bool NativePicture_visibleAhead(void);
+void NativePicture_promote(const char *path);
 bool Embed_exists(const char *embedName); /* the image is in the game's files (a missing one: false) */
 /* A LARGE BUFFER FOR A MOMENT (a filter's, a mask's): malloc's, else the collector makes room for it. FlashWork_give gives it back.
    NULL: no room at all. (malloc alone finds none in the heap of a console with 64 MB: blurs and shadows were left out, @filter_no_room) */
@@ -904,6 +916,7 @@ int32_t NativePicture_solidEdges(const BitmapData *bd);
    games ended for SwfClip's (Azahar, 64 MB, 2026-12-24; T: @bake_room) */
 bool NativePicture_roomFor(int32_t w, int32_t h);
 int32_t NativePicture_gen(const BitmapData *bd); /* changes whenever its pixels change (bd->gen) */
+int32_t NativePicture_serial(const BitmapData *bd); /* which picture it is: two of them can have the same gen (bd->serial) */
 /* `(new Graphic).bitmapData.width` without decoding the pixels. */
 int32_t Embed_bitmapWidth(const char *embedName);
 /* `new EmbeddedTextFile` (a .txt/.csv/.fgr embedded with mimeType="application/octet-stream"):
@@ -971,6 +984,18 @@ void Flash_workToCpu(const BitmapData *bd);
 void Flash_workFrame(void);
 void Flash_workPlayer(bool begins);
 #if defined(__GNUC__) && !defined(__clang__)
+#ifdef PORT_FRAME_TRACE
+#include "../platform/common/frame_trace.h"
+static inline void flash_filter_end(FtScope *s)
+{
+	FT_STOP(*s, FT_OK, 0);
+}
+#define FLASH_FILTER_TRACE(k) FtScope _filterTrace __attribute__((cleanup(flash_filter_end))) = \
+	(Ft_main.active && ((k) == FLASH_PROF_FILTER || (Ft_main.peak && ((k) == FLASH_PROF_COPY || (k) == FLASH_PROF_DRAW))) ? \
+		Ft_start((k) == FLASH_PROF_FILTER ? FT_FILTER : (k) == FLASH_PROF_COPY ? FT_COPY : FT_BLIT, 0, 0, 0, __LINE__) : (FtScope){0, 0});
+#else
+#define FLASH_FILTER_TRACE(k)
+#endif
 typedef struct FlashProf { int kind; uint64_t t0; const BitmapData *target, *source; } FlashProf;
 static inline void flash_prof_end(FlashProf *p)
 {
@@ -981,7 +1006,7 @@ static inline void flash_prof_end(FlashProf *p)
 		Flash_profDepth = 0;
 	}
 }
-#define FLASH_PROF(k, target, source) FlashProf _prof __attribute__((cleanup(flash_prof_end))) = { \
+#define FLASH_PROF(k, target, source) FLASH_FILTER_TRACE(k) FlashProf _prof __attribute__((cleanup(flash_prof_end))) = { \
 	(Flash_profClock != NULL && Flash_profDepth++ == 0) ? (k) : -1, Flash_profClock != NULL ? Flash_profClock() : 0, (target), (source)}
 #else
 #define FLASH_PROF(k, target, source) ((void)(Flash_workKind = (k)))

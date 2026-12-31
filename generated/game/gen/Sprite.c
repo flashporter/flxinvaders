@@ -40,6 +40,7 @@ static const GameVT Sprite_gvt = {
 	.DisplayObject_contentPolygons = (void *)Sprite_contentPolygons,
 	.DisplayObject_drawContent = (void *)Sprite_drawContent,
 	.DisplayObject_filterReach = (void *)DisplayObjectContainer_filterReach,
+	.DisplayObjectContainer_mouseArea = (void *)Sprite_mouseArea,
 	.InteractiveObject_tabByItself = (void *)Sprite_tabByItself,
 	.EventDispatcher_dispatchEvent = (void *)EventDispatcher_dispatchEvent,
 	.EventDispatcher_holdsMethodsWeakly = (void *)EventDispatcher_holdsMethodsWeakly,
@@ -112,6 +113,13 @@ bool Sprite_tabByItself(Sprite *self)
 	return false;
 }
 
+DisplayObject *Sprite_mouseArea(Sprite *self)
+{
+	AS3_SELF(self);
+	return ((self->hitArea != NULL) ? (DisplayObject *)self->hitArea : SUPER(DisplayObjectContainer_mouseArea((DisplayObjectContainer *)self)));
+	return NULL;
+}
+
 /* ADAPTATION: kept and given back, no sound of the object is made louder or softer by it */
 SoundTransform *Sprite_get_soundTransform(Sprite *self)
 {
@@ -142,7 +150,7 @@ Number Sprite_sigOf(Sprite *self, Number h)
 	Number _t1;
 	AS3_SELF(self);
 	if (self->_graphics != NULL) {
-		h = ((_t1 = (h * 0.97), (_t1 + (Graphics_contentKey((Graphics *)self->_graphics) * 1.13))) + 7.3);
+		h = ((_t1 = ((((h * 0.97) + (AS3_NN(Graphics *, self->_graphics)->lookId * 1.61803))) * 0.97), (_t1 + (Graphics_contentKey((Graphics *)self->_graphics) * 1.13))) + 7.3);
 	}
 	return SUPER(DisplayObjectContainer_sigOf((DisplayObjectContainer *)self, h));
 	return NAN;

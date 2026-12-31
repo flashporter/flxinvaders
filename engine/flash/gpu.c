@@ -488,6 +488,7 @@ int Gpu_fieldCells(const GpuField *g, float x0, float y0, float x1, float y1, Gp
 }
 
 bool Gpu_upperOnly;
+bool Gpu_lowerOnly;
 
 static GpuCmd *push(void)
 {
@@ -523,6 +524,7 @@ static GpuCmd *push(void)
 	c->target = current_target;
 	c->view = current_view;
 	c->upper = Gpu_upperOnly;
+	c->lowerOnly = Gpu_lowerOnly;
 	c->tint[0] = c->tint[1] = c->tint[2] = c->tint[3] = 1;
 	return c;
 }
@@ -1055,7 +1057,7 @@ bool Gpu_fillBlend(BitmapData *self, Rectangle rect, uint32_t color)
 
 static struct {
 	BitmapData *bd;
-	int capW, capH;   /* surface capacity: power-of-two sides (64..512), reused across small size changes */
+	int capW, capH;   /* reusable capacity, including a short last band of rows */
 	bool busy;
 	uint32_t idle;
 } filterPool[FILTER_LAYERS];
@@ -1115,7 +1117,7 @@ BitmapData *Gpu_filterLayer(const BitmapData *target, int w, int h)
 			slot = k;
 			break;
 		}
-		if (filterPool[k].bd != NULL && !filterPool[k].busy && filterPool[k].capW >= cw && filterPool[k].capH >= ch &&
+		if (filterPool[k].bd != NULL && !filterPool[k].busy && filterPool[k].capW >= cw && filterPool[k].capH >= h &&
 				(fallback < 0 || (filterPool[k].capW + filterPool[k].capH < filterPool[fallback].capW + filterPool[fallback].capH))) {
 			fallback = k;
 		}
@@ -1138,7 +1140,12 @@ BitmapData *Gpu_filterLayer(const BitmapData *target, int w, int h)
 			return NULL; /* every surface in use by a nested filter */
 		}
 		if (Gpu_surfaceRoom != NULL && !Gpu_surfaceRoom(cw, ch, false)) {
-			return NULL;
+			/* A 185-row filter may fit when 256 rows do not (rows_of on 3DS).
+			   Prefer the normal bucket for sharing across changing sizes. */
+			if (ch < 256 || h > ch * 3 / 4 || !Gpu_surfaceRoom(cw, ch * 3 / 4, false)) {
+				return NULL;
+			}
+			ch = ch * 3 / 4;
 		}
 		if (filterPool[slot].bd != NULL) {
 			filter_drop(slot);
@@ -2236,10 +2243,42 @@ static int canvas_size(const BitmapData *bd, bool add)
 	return -1;
 }
 
+/* A double buffer can be cloned before its front is handed to a Bitmap. Remember only
+   serial numbers, never keep a BitmapData alive. An unrelated sheet of the same size
+   must still go through strips (@gfx_clone_canvas). */
+#define CANVAS_PAIRS 8
+static struct { uint32_t front, back; bool onStage; } canvasPairs[CANVAS_PAIRS];
+void Gpu_solidClone(const BitmapData *front, const BitmapData *back)
+{
+	static unsigned next;
+	if (Gpu_autoSurfaces && !front->transparent && front->width <= 1024 && front->height <= 1024 &&
+		(int64_t)front->width * front->height >= SHEET_LEAST && back != NULL) {
+		unsigned i = next++ % CANVAS_PAIRS;
+		canvasPairs[i].front = front->serial;
+		canvasPairs[i].back = back->serial;
+		canvasPairs[i].onStage = front->stageCanvas;
+	}
+}
+
+static bool back_buffer(const BitmapData *bd)
+{
+	for (int i = 0; i < CANVAS_PAIRS; i++) {
+		if (canvasPairs[i].onStage && canvasPairs[i].back == bd->serial) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void Gpu_stageBitmap(BitmapData *bd)
 {
 	if (bd != NULL) {
 		bd->stageCanvas = true;
+		for (int i = 0; i < CANVAS_PAIRS; i++) {
+			if (canvasPairs[i].front == bd->serial) {
+				canvasPairs[i].onStage = true;
+			}
+		}
 	}
 }
 
@@ -2389,11 +2428,13 @@ static void canvas_early(BitmapData *self)
 	if (!self->solid && self->gpuRoomTried == frameNo) {
 		return;
 	}
-	if (!self->stageCanvas) {
+	const bool pair = !self->stageCanvas && self->solid && !self->transparent && Gpu_surfaceRoom != NULL &&
+		(int64_t)self->width * self->height >= SHEET_LEAST && back_buffer(self);
+	if (!self->stageCanvas && !pair) {
 		return;
 	}
 	int k = canvas_size(self, false);
-	if (k >= 0 && !canvasSizes[k].never) {
+	if (k >= 0 ? !canvasSizes[k].never : pair) {
 		self->gpuRoomTried = frameNo;
 		promote(self);
 		self->gpuEarly = self->gpuSurface;
@@ -5272,6 +5313,9 @@ void Gpu_playSoftwareView(const GpuList *list, BitmapData *dst, const BitmapData
 		if (c->view != view || dst == NULL) { /* (NULL: only the surfaces, play_now) */
 			continue;
 		}
+		if (c->lowerOnly && view == NULL) {
+			continue;
+		}
 		play_one(list, c, dst, src, rightEye, false);
 	}
 	Flash_workPlayer(false);
@@ -5355,6 +5399,11 @@ BitmapData *Gpu_debugSurface(const BitmapData *surface)
 int32_t NativePicture_gen(const BitmapData *bd)
 {
 	return bd != NULL ? (int32_t)bd->gen : 0;
+}
+
+int32_t NativePicture_serial(const BitmapData *bd)
+{
+	return bd != NULL ? (int32_t)bd->serial : 0;
 }
 
 bool NativePicture_recorded(const BitmapData *bd)

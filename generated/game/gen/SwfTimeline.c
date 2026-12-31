@@ -278,12 +278,12 @@ void SwfTimeline_open(SwfCharacter *c, As3Bytes *source)
 }
 
 /* the character will be shown within seconds, or likely some time (SwfCharacter.soon) */
-void SwfTimeline_soon(int32_t id, bool likely)
+void SwfTimeline_soon(int32_t id, bool likely, bool repeat)
 {
 	SwfCharacter *c = NULL;
 	c = SwfTimeline_character(id);
 	if (c != NULL) {
-		SwfCharacter_soon((SwfCharacter *)c, likely);
+		SwfCharacter_announce((SwfCharacter *)c, likely, repeat);
 	}
 }
 
@@ -719,26 +719,26 @@ void SwfTimeline_read(As3Bytes *data, SwfCharacter *c)
 	SwfCharacter *_t9;
 	SwfCharacter *_t10;
 	SwfCharacter *_t11;
-	Number _t12;
+	SwfCharacter *_t12;
 	SwfCharacter *_t13;
 	Number _t14;
 	SwfCharacter *_t15;
 	Number _t16;
-	Number _t17;
+	SwfCharacter *_t17;
 	Number _t18;
-	int32_t _t19;
+	Number _t19;
 	Number _t20;
-	Number _t21;
+	int32_t _t21;
 	Number _t22;
 	Number _t23;
 	Number _t24;
-	SwfCharacter *_t25;
-	int32_t _t26;
-	Number _t27;
-	SwfCharacter *_t28;
+	Number _t25;
+	Number _t26;
+	SwfCharacter *_t27;
+	int32_t _t28;
 	Number _t29;
 	SwfCharacter *_t30;
-	SwfCharacter *_t31;
+	Number _t31;
 	SwfCharacter *_t32;
 	SwfCharacter *_t33;
 	SwfCharacter *_t34;
@@ -746,13 +746,15 @@ void SwfTimeline_read(As3Bytes *data, SwfCharacter *c)
 	SwfCharacter *_t36;
 	SwfCharacter *_t37;
 	SwfCharacter *_t38;
-	Number _t39;
+	SwfCharacter *_t39;
 	SwfCharacter *_t40;
 	Number _t41;
 	SwfCharacter *_t42;
 	Number _t43;
 	SwfCharacter *_t44;
-	SwfCharacter *_t45;
+	Number _t45;
+	SwfCharacter *_t46;
+	SwfCharacter *_t47;
 	base = (int32_t)(uint32_t)(((int64_t)(AS3_NN(SwfCharacter *, c)->id) - ((AS3_NN(SwfCharacter *, c)->id & 0xFFFF))));
 	/* a loaded movie's part of its ids */
 	if ((AS3_NN(SwfCharacter *, c)->kind == SwfCharacter_PICTURE) || (AS3_NN(SwfCharacter *, c)->kind == SwfCharacter_TILED)) {
@@ -775,20 +777,31 @@ void SwfTimeline_read(As3Bytes *data, SwfCharacter *c)
 		}
 		if (AS3_NN(As3Bytes *, data)->position < AS3_NN(SwfCharacter *, c)->end) {
 			_t7 = c, (_t8 = As3Bytes_readUnsignedByte(data), AS3_NN(SwfCharacter *, _t7)->form = AS3_INT(_t8), _t8);
+			if ((AS3_NN(SwfCharacter *, c)->kind == SwfCharacter_TILED) && (((AS3_NN(SwfCharacter *, c)->form & 128)) != 0)) {
+				AS3_NN(SwfCharacter *, c)->quarter = true;
+				AS3_NN(SwfCharacter *, c)->halfSize = (((AS3_NN(SwfCharacter *, c)->form & 64)) != 0);
+				AS3_NN(SwfCharacter *, c)->halfTiles = (((AS3_NN(SwfCharacter *, c)->form & 32)) != 0);
+				AS3_NN(SwfCharacter *, c)->form = (AS3_NN(SwfCharacter *, c)->form & 31);
+			} else if ((AS3_NN(SwfCharacter *, c)->kind == SwfCharacter_PICTURE) && (((AS3_NN(SwfCharacter *, c)->form & 128)) != 0)) {
+				AS3_NN(SwfCharacter *, c)->halfSize = true;
+				AS3_NN(SwfCharacter *, c)->form = (AS3_NN(SwfCharacter *, c)->form & 127);
+				_t9 = c, AS3_NN(SwfCharacter *, _t9)->width = (Number)(As3Bytes_readUnsignedShort(data));
+				_t10 = c, AS3_NN(SwfCharacter *, _t10)->height = (Number)(As3Bytes_readUnsignedShort(data));
+			}
 			if (AS3_NN(SwfCharacter *, c)->form == SwfCharacter_FORM_TEXT) {
-				_t9 = c, AS3_STORE_FIELD(const char *, AS3_NN(SwfCharacter *, _t9), AS3_NN(SwfCharacter *, _t9)->text, As3Bytes_readUTF(data));
+				_t11 = c, AS3_STORE_FIELD(const char *, AS3_NN(SwfCharacter *, _t11), AS3_NN(SwfCharacter *, _t11)->text, As3Bytes_readUTF(data));
 			} else if (AS3_NN(SwfCharacter *, c)->form == SwfCharacter_FORM_AREA) {
-				_t10 = c, AS3_NN(SwfCharacter *, _t10)->areaScale = As3Bytes_readFloat(data);
-				_t11 = c, (_t12 = As3Bytes_readUnsignedShort(data), AS3_NN(SwfCharacter *, _t11)->areaWidth = AS3_INT(_t12), _t12);
-				_t13 = c, (_t14 = As3Bytes_readUnsignedShort(data), AS3_NN(SwfCharacter *, _t13)->areaHeight = AS3_INT(_t14), _t14);
+				_t12 = c, AS3_NN(SwfCharacter *, _t12)->areaScale = As3Bytes_readFloat(data);
+				_t13 = c, (_t14 = As3Bytes_readUnsignedShort(data), AS3_NN(SwfCharacter *, _t13)->areaWidth = AS3_INT(_t14), _t14);
+				_t15 = c, (_t16 = As3Bytes_readUnsignedShort(data), AS3_NN(SwfCharacter *, _t15)->areaHeight = AS3_INT(_t16), _t16);
 				if ((int64_t)(As3Bytes_readUnsignedByte(data)) == (int64_t)0) {
-					_t15 = c, AS3_STORE_FIELD(As3Bytes *, AS3_NN(SwfCharacter *, _t15), AS3_NN(SwfCharacter *, _t15)->areaBits, As3Bytes_new());
+					_t17 = c, AS3_STORE_FIELD(As3Bytes *, AS3_NN(SwfCharacter *, _t17), AS3_NN(SwfCharacter *, _t17)->areaBits, As3Bytes_new());
 					As3Bytes_readBytes(data, AS3_NN(SwfCharacter *, c)->areaBits, 0, AS3_UINT(AS3_SAR(AS3_INT(((((Number)(AS3_NN(SwfCharacter *, c)->areaWidth) * (AS3_NN(SwfCharacter *, c)->areaHeight)) + 7))), 3)));
 				}
 			}
 			if (AS3_NN(As3Bytes *, data)->position < AS3_NN(SwfCharacter *, c)->end) {
 				/* (export_timeline.py box_of) */
-				SwfCharacter_isRect((SwfCharacter *)c, (_t16 = As3Bytes_readFloat(data), _t17 = As3Bytes_readFloat(data), _t18 = As3Bytes_readFloat(data), LIST_NUMS(_t16, _t17, _t18, As3Bytes_readFloat(data))));
+				SwfCharacter_isRect((SwfCharacter *)c, (_t18 = As3Bytes_readFloat(data), _t19 = As3Bytes_readFloat(data), _t20 = As3Bytes_readFloat(data), LIST_NUMS(_t18, _t19, _t20, As3Bytes_readFloat(data))));
 			}
 		}
 	} else if (AS3_NN(SwfCharacter *, c)->kind == SwfCharacter_TIMELINE) {
@@ -809,7 +822,7 @@ void SwfTimeline_read(As3Bytes *data, SwfCharacter *c)
 		}
 		for (i = 0; i < heard; i++) {
 			at = (int32_t)(uint32_t)(((int64_t)(As3Bytes_readUnsignedShort(data)) - 1));
-			start = (_t20 = (Number)((_t19 = base, ((int64_t)_t19 + (As3Bytes_readUnsignedShort(data))))), _t21 = (Number)(As3Bytes_readUnsignedByte(data)), LIST_NUMS(_t20, _t21, (Number)(As3Bytes_readUnsignedShort(data))));
+			start = (_t22 = (Number)((_t21 = base, ((int64_t)_t21 + (As3Bytes_readUnsignedShort(data))))), _t23 = (Number)(As3Bytes_readUnsignedByte(data)), LIST_NUMS(_t22, _t23, (Number)(As3Bytes_readUnsignedShort(data))));
 			if ((AS3_INT(List_getNum(start, 1)) & 4) != 0) {
 				AS3_NN(SwfCharacter *, c)->stream = (int32_t)(uint32_t)(((int64_t)at + 1));
 				continue;
@@ -822,7 +835,7 @@ void SwfTimeline_read(As3Bytes *data, SwfCharacter *c)
 		if (AS3_NN(As3Bytes *, data)->position < AS3_NN(SwfCharacter *, c)->end) {
 			AS3_STORE_FIELD(As3List *, AS3_NN(SwfCharacter *, c), AS3_NN(SwfCharacter *, c)->sceneNames, List_new());
 			AS3_STORE_FIELD(As3List *, AS3_NN(SwfCharacter *, c), AS3_NN(SwfCharacter *, c)->sceneFrames, List_new());
-			for (_t22 = As3Bytes_readUnsignedShort(data), i = AS3_INT(_t22), _t22; i > 0; i--) {
+			for (_t24 = As3Bytes_readUnsignedShort(data), i = AS3_INT(_t24), _t24; i > 0; i--) {
 				List_push(AS3_NN(As3List *, AS3_NN(SwfCharacter *, c)->sceneFrames), any_num(As3Bytes_readUnsignedShort(data)));
 				List_push(AS3_NN(As3List *, AS3_NN(SwfCharacter *, c)->sceneNames), any_str(As3Bytes_readUTF(data)));
 			}
@@ -838,27 +851,27 @@ void SwfTimeline_read(As3Bytes *data, SwfCharacter *c)
 			AS3_STORE_FIELD(As3List *, AS3_NN(SwfCharacter *, c), AS3_NN(SwfCharacter *, c)->sounds, List_new());
 			for (i = 0; i < 4; i++) {
 				sound = (int32_t)(As3Bytes_readUnsignedShort(data));
-				how = (_t23 = (Number)(((int64_t)base + sound)), _t24 = (Number)(As3Bytes_readUnsignedByte(data)), LIST_NUMS(_t23, _t24, (Number)(As3Bytes_readUnsignedShort(data))));
+				how = (_t25 = (Number)(((int64_t)base + sound)), _t26 = (Number)(As3Bytes_readUnsignedByte(data)), LIST_NUMS(_t25, _t26, (Number)(As3Bytes_readUnsignedShort(data))));
 				List_push(AS3_NN(As3List *, AS3_NN(SwfCharacter *, c)->sounds), any_obj(((sound == 0) ? NULL : how)));
 			}
 		}
 	} else if (AS3_NN(SwfCharacter *, c)->kind == SwfCharacter_VIDEO) {
-		_t25 = c, (_t27 = (_t26 = base, ((int64_t)_t26 + (As3Bytes_readUnsignedShort(data)))), AS3_NN(SwfCharacter *, _t25)->base = AS3_INT(_t27), _t27);
-		_t28 = c, (_t29 = As3Bytes_readUnsignedShort(data), AS3_NN(SwfCharacter *, _t28)->frameCount = AS3_INT(_t29), _t29);
-		_t30 = c, AS3_NN(SwfCharacter *, _t30)->width = (Number)(As3Bytes_readUnsignedShort(data));
-		_t31 = c, AS3_NN(SwfCharacter *, _t31)->height = (Number)(As3Bytes_readUnsignedShort(data));
+		_t27 = c, (_t29 = (_t28 = base, ((int64_t)_t28 + (As3Bytes_readUnsignedShort(data)))), AS3_NN(SwfCharacter *, _t27)->base = AS3_INT(_t29), _t29);
+		_t30 = c, (_t31 = As3Bytes_readUnsignedShort(data), AS3_NN(SwfCharacter *, _t30)->frameCount = AS3_INT(_t31), _t31);
+		_t32 = c, AS3_NN(SwfCharacter *, _t32)->width = (Number)(As3Bytes_readUnsignedShort(data));
+		_t33 = c, AS3_NN(SwfCharacter *, _t33)->height = (Number)(As3Bytes_readUnsignedShort(data));
 	} else if (AS3_NN(SwfCharacter *, c)->kind == SwfCharacter_EDITTEXT) {
-		_t32 = c, AS3_NN(SwfCharacter *, _t32)->x = As3Bytes_readFloat(data);
-		_t33 = c, AS3_NN(SwfCharacter *, _t33)->y = As3Bytes_readFloat(data);
-		_t34 = c, AS3_NN(SwfCharacter *, _t34)->width = As3Bytes_readFloat(data);
-		_t35 = c, AS3_NN(SwfCharacter *, _t35)->height = As3Bytes_readFloat(data);
-		_t36 = c, AS3_STORE_FIELD(const char *, AS3_NN(SwfCharacter *, _t36), AS3_NN(SwfCharacter *, _t36)->font, As3Bytes_readUTF(data));
-		_t37 = c, AS3_NN(SwfCharacter *, _t37)->size = As3Bytes_readFloat(data);
-		_t38 = c, (_t39 = ((int32_t)(As3Bytes_readUnsignedInt(data)) & 0xFFFFFF), AS3_NN(SwfCharacter *, _t38)->color = AS3_UINT(_t39), _t39);
-		_t40 = c, (_t41 = As3Bytes_readUnsignedByte(data), AS3_NN(SwfCharacter *, _t40)->align = AS3_INT(_t41), _t41);
-		_t42 = c, (_t43 = As3Bytes_readUnsignedShort(data), AS3_NN(SwfCharacter *, _t42)->flags = AS3_INT(_t43), _t43);
-		_t44 = c, AS3_NN(SwfCharacter *, _t44)->leading = As3Bytes_readFloat(data);
-		_t45 = c, AS3_STORE_FIELD(const char *, AS3_NN(SwfCharacter *, _t45), AS3_NN(SwfCharacter *, _t45)->text, As3Bytes_readUTF(data));
+		_t34 = c, AS3_NN(SwfCharacter *, _t34)->x = As3Bytes_readFloat(data);
+		_t35 = c, AS3_NN(SwfCharacter *, _t35)->y = As3Bytes_readFloat(data);
+		_t36 = c, AS3_NN(SwfCharacter *, _t36)->width = As3Bytes_readFloat(data);
+		_t37 = c, AS3_NN(SwfCharacter *, _t37)->height = As3Bytes_readFloat(data);
+		_t38 = c, AS3_STORE_FIELD(const char *, AS3_NN(SwfCharacter *, _t38), AS3_NN(SwfCharacter *, _t38)->font, As3Bytes_readUTF(data));
+		_t39 = c, AS3_NN(SwfCharacter *, _t39)->size = As3Bytes_readFloat(data);
+		_t40 = c, (_t41 = ((int32_t)(As3Bytes_readUnsignedInt(data)) & 0xFFFFFF), AS3_NN(SwfCharacter *, _t40)->color = AS3_UINT(_t41), _t41);
+		_t42 = c, (_t43 = As3Bytes_readUnsignedByte(data), AS3_NN(SwfCharacter *, _t42)->align = AS3_INT(_t43), _t43);
+		_t44 = c, (_t45 = As3Bytes_readUnsignedShort(data), AS3_NN(SwfCharacter *, _t44)->flags = AS3_INT(_t45), _t45);
+		_t46 = c, AS3_NN(SwfCharacter *, _t46)->leading = As3Bytes_readFloat(data);
+		_t47 = c, AS3_STORE_FIELD(const char *, AS3_NN(SwfCharacter *, _t47), AS3_NN(SwfCharacter *, _t47)->text, As3Bytes_readUTF(data));
 	}
 }
 

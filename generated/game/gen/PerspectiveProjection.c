@@ -67,8 +67,8 @@ Matrix3D *PerspectiveProjection_toMatrix3D(PerspectiveProjection *self)
 	f = PerspectiveProjection_get_focalLength(self);
 	List_setNum(raw, 0, f);
 	List_setNum(raw, 5, f);
-	List_set(raw, 11, any_num(1));
-	List_set(raw, 15, any_num(0));
+	List_setNum(raw, 11, 1);
+	List_setNum(raw, 15, 0);
 	Matrix3D_set_rawData(m, raw);
 	return m;
 	return NULL;

@@ -645,9 +645,9 @@ As3List *FlxTilemap_computePathDistance(FlxTilemap *self, uint32_t StartIndex, u
 	i = 0;
 	while ((int64_t)i < (int64_t)mapSize) {
 		if (AS3_NN(FlxTile *, (AS3_AS(any_to_inst(List_index_in(NULL, self->_tileObjects, List_get(self->_data, i))), FlxTile)))->allowCollisions != 0) {
-			List_set(distances, i, any_num((-2)));
+			List_setNum(distances, i, (-2));
 		} else {
-			List_set(distances, i, any_num((-1)));
+			List_setNum(distances, i, (-1));
 		}
 		i++;
 	}

@@ -428,7 +428,7 @@ Any SharedObject_decode(const char *s, As3List *at)
 	if (((s == NULL) || (List_getNum(at, 0) < 0)) || (List_getNum(at, 0) >= as3_strlen(AS3_NN(const char *, s)))) {
 		return ANY_UNDEF;
 	}
-	c = as3_str_charAt(AS3_NN(const char *, s), (_t1 = List_getNum(at, 0), List_set(at, 0, any_num(((+(List_getNum(at, 0))) + 1))), _t1));
+	c = as3_str_charAt(AS3_NN(const char *, s), (_t1 = List_getNum(at, 0), List_setNum(at, 0, ((+(List_getNum(at, 0))) + 1)), _t1));
 	if (as3_streq(c, "c")) {
 		/* an object of a class with an alias: a new object of the class the program gave that alias, */
 		/* its values set by name (as Flash: the constructor without arguments, then the fields). An */
@@ -506,7 +506,7 @@ Any SharedObject_decode(const char *s, As3List *at)
 		a = List_new();
 		for (i = 0; i < n; i++) {
 			if ((List_getNum(at, 0) < as3_strlen(AS3_NN(const char *, s))) && as3_streq(as3_str_charAt(AS3_NN(const char *, s), List_getNum(at, 0)), "h")) {
-				_t4 = List_getNum(at, 0), List_set(at, 0, any_num(((+(List_getNum(at, 0))) + 1))), _t4;
+				_t4 = List_getNum(at, 0), List_setNum(at, 0, ((+(List_getNum(at, 0))) + 1)), _t4;
 				/* a hole: no item */
 				continue;
 			}

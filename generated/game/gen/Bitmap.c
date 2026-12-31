@@ -109,6 +109,9 @@ BitmapData *Bitmap_get_bitmapData(Bitmap *self)
 void Bitmap_set_bitmapData(Bitmap *self, BitmapData *value)
 {
 	AS3_SELF(self);
+	if (self->_bitmapData != value) {
+		DisplayObject_bitmapSourceChanged((DisplayObject *)self);
+	}
 	(BitmapData *)as3_shown_ptr(AS3_SHOWN_IN(self), AS3_STORE_FIELD(BitmapData *, self, self->_bitmapData, value));
 	self->smoothing = false;
 }
@@ -163,12 +166,14 @@ void Bitmap_renderContent(Bitmap *self, BitmapData *target, Matrix *m, ColorTran
 }
 
 /* a picture while its BitmapData's pixels stay the same (NativePicture.gen changes on every write) */
+/* and it is the same one: another picture can have been written as often (T_KeptPicture) */
 Number Bitmap_sigOf(Bitmap *self, Number h)
 {
 	Number _t1;
+	Number _t2;
 	AS3_SELF(self);
 	if (self->_bitmapData != NULL) {
-		h = ((((_t1 = (h * 0.97), (_t1 + (NativePicture_gen((const BitmapData *)self->_bitmapData) * 1.13))) + (self->_bitmapData->width * 3.7)) + (self->_bitmapData->height * 5.3)) + ((self->smoothing ? 17.0 : 0.0)));
+		h = ((((_t2 = (((_t1 = (h * 0.97), (_t1 + (NativePicture_serial((const BitmapData *)self->_bitmapData) * 1.61803)))) * 0.97), (_t2 + (NativePicture_gen((const BitmapData *)self->_bitmapData) * 1.13))) + (self->_bitmapData->width * 3.7)) + (self->_bitmapData->height * 5.3)) + ((self->smoothing ? 17.0 : 0.0)));
 	}
 	return DisplayObject_sigBase((DisplayObject *)self, h);
 	return NAN;

@@ -260,6 +260,7 @@ typedef struct GameVT {
 	void *DisplayObject_contentPolygons;
 	void *DisplayObject_drawContent;
 	void *DisplayObject_filterReach;
+	void *DisplayObjectContainer_mouseArea;
 	void *InteractiveObject_tabByItself;
 	void *EventDispatcher_dispatchEvent;
 	void *EventDispatcher_holdsMethodsWeakly;
@@ -989,6 +990,7 @@ extern const char Mouse_ImgDefaultCursor[];
 	Number _y; \
 	bool _nonZero; \
 	int32_t _version; \
+	int32_t lookId; \
 	DisplayObject *holder; \
 	As3List *_maskPaths; \
 	int32_t _maskVersion; \
@@ -1239,6 +1241,11 @@ extern const char Mouse_ImgDefaultCursor[];
 	uint32_t end; \
 	uint32_t offset; \
 	As3List *regions; \
+	bool halfSize; \
+	bool halfTiles; \
+	SwfCharacter *_half; \
+	bool _reduced; \
+	bool quarter; \
 	int32_t kind; \
 	int32_t base; \
 	int32_t frameCount; \
@@ -1309,7 +1316,7 @@ extern const char Mouse_ImgDefaultCursor[];
 	Number _seenSx; \
 	Number _seenSy; \
 	bool _baking; \
-	bool _looked;
+	int32_t _lookTo;
 #define SWFFRAMES_FIELDS \
 	AS3_OBJECT_FIELDS \
 	int32_t length; \
@@ -1868,6 +1875,7 @@ extern const char Mouse_ImgDefaultCursor[];
 	int32_t _anchor; \
 	bool _dragging; \
 	int32_t _look; \
+	int32_t _lookId; \
 	As3List *_wasLines; \
 	TextFormat *_was; \
 	As3List *_wasBox;
@@ -3406,13 +3414,15 @@ void DisplayObject_showClip(BitmapData *target, BitmapData *picture, int32_t x0,
 int32_t DisplayObject_gpuFilterNeed(BitmapData *target, As3List *fl, int32_t n);
 void DisplayObject_renderAlone(DisplayObject *self, BitmapData *to, Matrix *m);
 void DisplayObject_renderFiltered(DisplayObject *self, BitmapData *target, Matrix *m, ColorTransform *ct);
-bool DisplayObject_renderFilteredGpu(DisplayObject *self, BitmapData *target, Matrix *m, ColorTransform *ct, As3List *fl, int32_t n, int32_t ux0, int32_t uy0, int32_t w, int32_t h, int32_t px, int32_t py, int32_t need);
-bool DisplayObject_renderInPieces(DisplayObject *self, BitmapData *target, Matrix *m, ColorTransform *ct, As3List *fl, int32_t n, int32_t ux0, int32_t uy0, int32_t w, int32_t h, int32_t px, int32_t py, int32_t need, int32_t wide);
-bool DisplayObject_filteredPiece(DisplayObject *self, BitmapData *target, Matrix *m, ColorTransform *ct, As3List *fl, int32_t n, int32_t x0, int32_t y0_, int32_t pw, int32_t ph, int32_t sx, int32_t sy, int32_t sw, int32_t sh, int32_t need);
+bool DisplayObject_renderFilteredGpu(DisplayObject *self, BitmapData *target, Matrix *m, ColorTransform *ct, As3List *fl, int32_t n, int32_t ux0, int32_t uy0, int32_t w, int32_t h, int32_t px, int32_t py, int32_t need, int32_t step);
+bool DisplayObject_renderInPieces(DisplayObject *self, BitmapData *target, Matrix *m, ColorTransform *ct, As3List *fl, int32_t n, int32_t ux0, int32_t uy0, int32_t w, int32_t h, int32_t px, int32_t py, int32_t need, int32_t wide, int32_t step);
+bool DisplayObject_filteredPiece(DisplayObject *self, BitmapData *target, Matrix *m, ColorTransform *ct, As3List *fl, int32_t n, int32_t x0, int32_t y0_, int32_t pw, int32_t ph, int32_t sx, int32_t sy, int32_t sw, int32_t sh, int32_t need, int32_t step);
 bool DisplayObject_plainCt(ColorTransform *ct);
 bool DisplayObject_isPlain(const char *mode);
 void DisplayObject_drawFilteredPic(DisplayObject *self, BitmapData *target, BitmapData *pic, Number x0, Number y0_, int32_t w, int32_t h, ColorTransform *ct);
-bool DisplayObject_bigBlur(DisplayObject *self, BitmapData *target, Matrix *m, ColorTransform *ct, As3List *fl, int32_t n, int32_t ux0, int32_t uy0, int32_t ux1, int32_t uy1, int32_t px, int32_t py, Number fKey);
+int32_t DisplayObject_softStep(As3List *fl, int32_t n);
+BitmapFilter *DisplayObject_smallerFilter(BitmapFilter *f, int32_t k);
+bool DisplayObject_bigBlur(DisplayObject *self, BitmapData *target, Matrix *m, ColorTransform *ct, As3List *fl, int32_t n, int32_t ux0, int32_t uy0, int32_t ux1, int32_t uy1, int32_t px, int32_t py, Number fKey, int32_t soft);
 void DisplayObject_renderWithShadow(DisplayObject *self, BitmapData *target, Matrix *m, ColorTransform *ct, As3List *fl, int32_t n, int32_t live, Number fKey);
 void DisplayObject_bigShadow(DisplayObject *self, BitmapData *target, Matrix *m, ColorTransform *ct, BitmapFilter *f, int32_t live, Number fKey, int32_t at);
 void DisplayObject_drawFilteredLocal(DisplayObject *self, BitmapData *target, Matrix *m, ColorTransform *ct);
@@ -3453,6 +3463,8 @@ bool DisplayObject_allSeen(uint32_t stamp);
 bool DisplayObject_changedSince(DisplayObject *self, uint32_t stamp);
 uint32_t DisplayObject_shownNow(void);
 uint32_t DisplayObject_shownLook(void);
+void DisplayObject_bitmapSourceChanged(DisplayObject *self);
+void DisplayObject_forgetBitmapLayers(DisplayObject *self);
 bool DisplayObject_boxHolds(DisplayObject *self, uint32_t stamp);
 void DisplayObject_static_init(void);
 void DisplayObject_fields(DisplayObject *self);
@@ -3464,6 +3476,7 @@ struct DisplayObjectContainer {
 };
 extern const As3Class DisplayObjectContainer_class;
 extern Any DisplayObjectContainer_takesMouse;
+extern Any DisplayObjectContainer_areaOf;
 extern int32_t DisplayObjectContainer_STILL_LEAST;
 extern int32_t DisplayObjectContainer_STILL_TURNS;
 DisplayObjectContainer *DisplayObjectContainer_new(void);
@@ -3471,6 +3484,7 @@ void DisplayObjectContainer_ctor(DisplayObjectContainer *self);
 TextSnapshot *DisplayObjectContainer_get_textSnapshot(DisplayObjectContainer *self);
 int32_t DisplayObjectContainer_get_numChildren(DisplayObjectContainer *self);
 bool DisplayObjectContainer_hitTestLocal(DisplayObjectContainer *self, Number lx, Number ly);
+DisplayObject *DisplayObjectContainer_mouseArea(DisplayObjectContainer *self);
 InteractiveObject *DisplayObjectContainer_mouseTargetAt(DisplayObjectContainer *self, Number x, Number y);
 InteractiveObject *DisplayObjectContainer_pickChild(DisplayObjectContainer *self, DisplayObject *c, Number x, Number y);
 As3List *DisplayObjectContainer_getObjectsUnderPoint(DisplayObjectContainer *self, Point *point);
@@ -3544,6 +3558,7 @@ struct Graphics {
 	GRAPHICS_FIELDS
 };
 extern const As3Class Graphics_class;
+extern int32_t Graphics__made;
 extern As3List *Graphics__scratchPts;
 extern As3List *Graphics_IDENTITY;
 extern As3List *Graphics_SOLID;
@@ -3938,6 +3953,7 @@ struct Shader {
 extern const As3Class Shader_class;
 Shader *Shader_new(As3Bytes *code);
 void Shader_ctor(Shader *self, As3Bytes *code);
+As3Bytes *Shader_get_byteCode(Shader *self);
 void Shader_set_byteCode(Shader *self, As3Bytes *code);
 void Shader_static_init(void);
 void Shader_fields(Shader *self);
@@ -4056,6 +4072,7 @@ extern Number Sprite__dragX;
 extern Number Sprite__dragY;
 Sprite *Sprite_new(void);
 bool Sprite_tabByItself(Sprite *self);
+DisplayObject *Sprite_mouseArea(Sprite *self);
 SoundTransform *Sprite_get_soundTransform(Sprite *self);
 void Sprite_set_soundTransform(Sprite *self, SoundTransform *value);
 Graphics *Sprite_get_graphics(Sprite *self);
@@ -4194,8 +4211,10 @@ bool SwfCharacter_rest(int32_t keep);
 bool SwfCharacter_evict(int32_t keep);
 BitmapData *SwfCharacter_tile(SwfCharacter *self, int32_t index_);
 void SwfCharacter_soon(SwfCharacter *self, bool likely);
+void SwfCharacter_announce(SwfCharacter *self, bool likely, bool repeat);
 bool SwfCharacter_away(SwfCharacter *self, int32_t i);
 void SwfCharacter_now(SwfCharacter *self);
+int32_t SwfCharacter_promoteVisible(SwfCharacter *self, int32_t left, int32_t right, int32_t top, int32_t bottom, int32_t cols);
 void SwfCharacter_placed(As3List *places, bool likely);
 void SwfCharacter_placedOn(SwfCharacter *self, int32_t frame, bool likely);
 void SwfCharacter_look(SwfCharacter *self, int32_t from, int32_t to);
@@ -4205,9 +4224,11 @@ bool SwfCharacter_plain(SwfCharacter *self);
 void SwfCharacter_isRect(SwfCharacter *self, As3List *r);
 As3List *SwfCharacter_solidRect(SwfCharacter *self);
 const char *SwfCharacter_files(SwfCharacter *self);
+SwfCharacter *SwfCharacter_halfGrid(SwfCharacter *self);
+BitmapData *SwfCharacter_halfPicture(SwfCharacter *self);
 BitmapData *SwfCharacter_picture(SwfCharacter *self);
 bool SwfCharacter_urgent(void);
-void SwfCharacter_sweep(bool low);
+void SwfCharacter_sweep(bool low, bool pressure);
 void SwfCharacter_static_init(void);
 void SwfCharacter_fields(SwfCharacter *self);
 extern bool SwfCharacter_inited;
@@ -4241,6 +4262,7 @@ extern int32_t SwfClip_cameBack;
 extern SwfPlace *SwfClip__read;
 extern As3List *SwfClip__states;
 extern int32_t SwfClip_AHEAD;
+extern int32_t SwfClip_LOOK_BATCH;
 SwfClip *SwfClip_new(Sprite *target, SwfCharacter *c);
 void SwfClip_ctor(SwfClip *self, Sprite *target, SwfCharacter *c);
 bool SwfClip_draw(SwfClip *self, BitmapData *target, Matrix *m, ColorTransform *ct);
@@ -4310,6 +4332,7 @@ struct SwfShape {
 };
 extern const As3Class SwfShape_class;
 SwfShape *SwfShape_new(SwfCharacter *c);
+bool SwfShape_distant(BitmapData *target, Matrix *m, Number limit);
 void SwfShape_ctor(SwfShape *self, SwfCharacter *c);
 void SwfShape_become(SwfShape *self, SwfCharacter *c);
 Number SwfShape_sigOf(SwfShape *self, Number h);
@@ -4376,7 +4399,7 @@ bool SwfTimeline_urgent(void);
 SwfCharacter *SwfTimeline_character(int32_t id);
 void SwfTimeline_readAgain(SwfCharacter *c);
 void SwfTimeline_open(SwfCharacter *c, As3Bytes *source);
-void SwfTimeline_soon(int32_t id, bool likely);
+void SwfTimeline_soon(int32_t id, bool likely, bool repeat);
 DisplayObject *SwfTimeline_create(int32_t id, DisplayObjectContainer *parent);
 DisplayObject *SwfTimeline_state(As3List *places);
 TextField *SwfTimeline_textField(SwfCharacter *c);
@@ -4677,6 +4700,7 @@ void CubeTexture_ctor(CubeTexture *self, int32_t size, const char *format);
 void CubeTexture_uploadFromBitmapData(CubeTexture *self, BitmapData *source, uint32_t side, uint32_t miplevel);
 void CubeTexture_uploadFromByteArray(CubeTexture *self, As3Bytes *data, uint32_t byteArrayOffset, uint32_t side, uint32_t miplevel);
 void CubeTexture_uploadCompressedTextureFromByteArray(CubeTexture *self, As3Bytes *data, uint32_t byteArrayOffset, bool async);
+void CubeTexture_uploadCubeAtf(CubeTexture *self, As3Bytes *data, uint32_t byteArrayOffset);
 void CubeTexture_dispose(CubeTexture *self);
 void CubeTexture_static_init(void);
 void CubeTexture_fields(CubeTexture *self);
@@ -5924,6 +5948,7 @@ struct TextField {
 	TEXTFIELD_FIELDS
 };
 extern const As3Class TextField_class;
+extern int32_t TextField__made;
 TextField *TextField_new(void);
 void TextField_ctor(TextField *self);
 void TextField_startAs(TextField *self, TextField *t);
@@ -7087,6 +7112,18 @@ static inline void *VF_DisplayObject_filterReach(const void *self)
 {
 	const GameVT *t = self != NULL ? GVT(self) : NULL;
 	return t != NULL && t->DisplayObject_filterReach != NULL ? t->DisplayObject_filterReach : (void *)DisplayObject_filterReach;
+}
+static inline DisplayObject * V_DisplayObjectContainer_mouseArea(void *self)
+{
+	AS3_SELF(self); /* Flash: TypeError #1009 */
+	const GameVT *t = GVT(self);
+	if (t != NULL && t->DisplayObjectContainer_mouseArea != NULL) { return ((DisplayObject * (*)(void *))t->DisplayObjectContainer_mouseArea)(self); }
+	return DisplayObjectContainer_mouseArea((DisplayObjectContainer *)self);
+}
+static inline void *VF_DisplayObjectContainer_mouseArea(const void *self)
+{
+	const GameVT *t = self != NULL ? GVT(self) : NULL;
+	return t != NULL && t->DisplayObjectContainer_mouseArea != NULL ? t->DisplayObjectContainer_mouseArea : (void *)DisplayObjectContainer_mouseArea;
 }
 static inline bool V_InteractiveObject_tabByItself(void *self)
 {

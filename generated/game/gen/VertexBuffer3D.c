@@ -43,6 +43,9 @@ void VertexBuffer3D_uploadFromByteArray(VertexBuffer3D *self, As3Bytes *source, 
 void VertexBuffer3D_dispose(VertexBuffer3D *self)
 {
 	AS3_SELF(self);
+	if (self->data != NULL) {
+		Stage3DRender_disposeResource((void *)self->data, 0);
+	}
 	AS3_STORE_FIELD(As3Bytes *, self, self->data, NULL);
 }
 

@@ -25,8 +25,12 @@ void Matrix3D_ctor(Matrix3D *self, As3List *v)
 	int32_t i = 0;
 	AS3_STORE_FIELD(As3List *, self, self->m, Vector_make(List_filled(16, any_num(0)), false));
 	if ((v != NULL) && ((int64_t)(AS3_NN(As3List *, v)->length) >= (int64_t)16)) {
-		for (i = 0; i < 16; i++) {
-			List_set(self->m, i, any_num(List_getNum(v, i)));
+		{
+			As3NumRw _nw0 = List_numRw(self->m);
+			const As3NumRo _nr0 = (v != self->m) ? List_numRo(v) : (As3NumRo){NULL, 0, 0};
+			for (i = 0; i < 16; i++) {
+				List_rwSet(&_nw0, self->m, i, List_roGet(_nr0, v, i));
+			}
 		}
 	} else {
 		Matrix3D_identity((Matrix3D *)self);
@@ -52,8 +56,12 @@ void Matrix3D_set_rawData(Matrix3D *self, As3List *v)
 		Stage3DRender_copyConstants(self->m, 0, v, 16);
 		return;
 	}
-	for (i = 0; i < 16; i++) {
-		List_set(self->m, i, any_num(List_getNum(v, i)));
+	{
+		As3NumRw _nw0 = List_numRw(self->m);
+		const As3NumRo _nr0 = (v != self->m) ? List_numRo(v) : (As3NumRo){NULL, 0, 0};
+		for (i = 0; i < 16; i++) {
+			List_rwSet(&_nw0, self->m, i, List_roGet(_nr0, v, i));
+		}
 	}
 }
 
@@ -157,8 +165,11 @@ void Matrix3D_identity(Matrix3D *self)
 {
 	int32_t i = 0;
 	AS3_SELF(self);
-	for (i = 0; i < 16; i++) {
-		List_setNum(self->m, i, (((as3_mod(i, 5) == 0)) ? 1 : 0));
+	{
+		As3NumRw _nw0 = List_numRw(self->m);
+		for (i = 0; i < 16; i++) {
+			List_rwSet(&_nw0, self->m, i, (((as3_mod(i, 5) == 0)) ? 1 : 0));
+		}
 	}
 }
 
@@ -186,8 +197,12 @@ void Matrix3D_copyRawDataFrom(Matrix3D *self, As3List *v, uint32_t index_, bool 
 	Number _t3;
 	Number _t4;
 	AS3_SELF(self);
-	for (i = 0; i < 16; i++) {
-		_t1 = self->m, _t3 = (transpose ? (_t2 = ((as3_mod(i, 4)) * 4), (_t2 + AS3_INT(((Number)i / 4)))) : i), _t4 = List_getNum(v, (int32_t)(uint32_t)(((int64_t)index_ + i))), List_setNum(_t1, AS3_INT(_t3), _t4);
+	{
+		As3NumRw _nw0 = List_numRw(self->m);
+		const As3NumRo _nr0 = (v != self->m) ? List_numRo(v) : (As3NumRo){NULL, 0, 0};
+		for (i = 0; i < 16; i++) {
+			_t1 = self->m, _t3 = (transpose ? (_t2 = ((as3_mod(i, 4)) * 4), (_t2 + AS3_INT(((Number)i / 4)))) : i), _t4 = List_roGet(_nr0, v, (int32_t)(uint32_t)(((int64_t)index_ + i))), List_rwSet(&_nw0, _t1, AS3_INT(_t3), _t4);
+		}
 	}
 }
 
@@ -206,8 +221,12 @@ void Matrix3D_copyRawDataTo(Matrix3D *self, As3List *v, uint32_t index_, bool tr
 		Stage3DRender_copyMatrixTo(v, (int32_t)(index_), self->m, transpose);
 		return;
 	}
-	for (i = 0; i < 16; i++) {
-		_t1 = v, _t2 = ((int64_t)index_ + i), _t6 = (_t3 = self->m, _t5 = (transpose ? (_t4 = ((as3_mod(i, 4)) * 4), (_t4 + AS3_INT(((Number)i / 4)))) : i), List_getNum(_t3, AS3_INT(_t5))), List_setNum(_t1, (int32_t)(uint32_t)(_t2), _t6);
+	{
+		As3NumRw _nw0 = List_numRw(v);
+		const As3NumRo _nr0 = (self->m != v) ? List_numRo(self->m) : (As3NumRo){NULL, 0, 0};
+		for (i = 0; i < 16; i++) {
+			_t1 = v, _t2 = ((int64_t)index_ + i), _t6 = (_t3 = self->m, _t5 = (transpose ? (_t4 = ((as3_mod(i, 4)) * 4), (_t4 + AS3_INT(((Number)i / 4)))) : i), List_roGet(_nr0, _t3, AS3_INT(_t5))), List_rwSet(&_nw0, _t1, (int32_t)(uint32_t)(_t2), _t6);
+		}
 	}
 }
 
@@ -456,15 +475,15 @@ bool Matrix3D_recompose(Matrix3D *self, As3List *components, const char *orienta
 		wx = (qw * qx);
 		wy = (qw * qy);
 		wz = (qw * qz);
-		List_set(self->m, 0, any_num((((1 - (2 * ((yy + zz))))) * AS3_NN(Vector3D *, scl)->x)));
-		List_set(self->m, 1, any_num((((2 * ((xy + wz)))) * AS3_NN(Vector3D *, scl)->x)));
-		List_set(self->m, 2, any_num((((2 * ((xz - wy)))) * AS3_NN(Vector3D *, scl)->x)));
-		List_set(self->m, 4, any_num((((2 * ((xy - wz)))) * AS3_NN(Vector3D *, scl)->y)));
-		List_set(self->m, 5, any_num((((1 - (2 * ((xx + zz))))) * AS3_NN(Vector3D *, scl)->y)));
-		List_set(self->m, 6, any_num((((2 * ((yz + wx)))) * AS3_NN(Vector3D *, scl)->y)));
-		List_set(self->m, 8, any_num((((2 * ((xz + wy)))) * AS3_NN(Vector3D *, scl)->z)));
-		List_set(self->m, 9, any_num((((2 * ((yz - wx)))) * AS3_NN(Vector3D *, scl)->z)));
-		List_set(self->m, 10, any_num((((1 - (2 * ((xx + yy))))) * AS3_NN(Vector3D *, scl)->z)));
+		List_setNum(self->m, 0, (((1 - (2 * ((yy + zz))))) * AS3_NN(Vector3D *, scl)->x));
+		List_setNum(self->m, 1, (((2 * ((xy + wz)))) * AS3_NN(Vector3D *, scl)->x));
+		List_setNum(self->m, 2, (((2 * ((xz - wy)))) * AS3_NN(Vector3D *, scl)->x));
+		List_setNum(self->m, 4, (((2 * ((xy - wz)))) * AS3_NN(Vector3D *, scl)->y));
+		List_setNum(self->m, 5, (((1 - (2 * ((xx + zz))))) * AS3_NN(Vector3D *, scl)->y));
+		List_setNum(self->m, 6, (((2 * ((yz + wx)))) * AS3_NN(Vector3D *, scl)->y));
+		List_setNum(self->m, 8, (((2 * ((xz + wy)))) * AS3_NN(Vector3D *, scl)->z));
+		List_setNum(self->m, 9, (((2 * ((yz - wx)))) * AS3_NN(Vector3D *, scl)->z));
+		List_setNum(self->m, 10, (((1 - (2 * ((xx + yy))))) * AS3_NN(Vector3D *, scl)->z));
 	} else if (as3_streq(orientationStyle, Orientation3D_AXIS_ANGLE)) {
 		len = Math_sqrt((((AS3_NN(Vector3D *, rot)->x * AS3_NN(Vector3D *, rot)->x) + (AS3_NN(Vector3D *, rot)->y * AS3_NN(Vector3D *, rot)->y)) + (AS3_NN(Vector3D *, rot)->z * AS3_NN(Vector3D *, rot)->z)));
 		ax = ((len > 0) ? ((Number)(AS3_NN(Vector3D *, rot)->x) / len) : 0);
@@ -473,15 +492,15 @@ bool Matrix3D_recompose(Matrix3D *self, As3List *components, const char *orienta
 		ca = cos(AS3_NN(Vector3D *, rot)->w);
 		sa = sin(AS3_NN(Vector3D *, rot)->w);
 		t = (1 - ca);
-		List_set(self->m, 0, any_num((((((t * ax) * ax) + ca)) * AS3_NN(Vector3D *, scl)->x)));
-		List_set(self->m, 1, any_num((((((t * ax) * ay) + (sa * az))) * AS3_NN(Vector3D *, scl)->x)));
-		List_set(self->m, 2, any_num((((((t * ax) * az) - (sa * ay))) * AS3_NN(Vector3D *, scl)->x)));
-		List_set(self->m, 4, any_num((((((t * ax) * ay) - (sa * az))) * AS3_NN(Vector3D *, scl)->y)));
-		List_set(self->m, 5, any_num((((((t * ay) * ay) + ca)) * AS3_NN(Vector3D *, scl)->y)));
-		List_set(self->m, 6, any_num((((((t * ay) * az) + (sa * ax))) * AS3_NN(Vector3D *, scl)->y)));
-		List_set(self->m, 8, any_num((((((t * ax) * az) + (sa * ay))) * AS3_NN(Vector3D *, scl)->z)));
-		List_set(self->m, 9, any_num((((((t * ay) * az) - (sa * ax))) * AS3_NN(Vector3D *, scl)->z)));
-		List_set(self->m, 10, any_num((((((t * az) * az) + ca)) * AS3_NN(Vector3D *, scl)->z)));
+		List_setNum(self->m, 0, (((((t * ax) * ax) + ca)) * AS3_NN(Vector3D *, scl)->x));
+		List_setNum(self->m, 1, (((((t * ax) * ay) + (sa * az))) * AS3_NN(Vector3D *, scl)->x));
+		List_setNum(self->m, 2, (((((t * ax) * az) - (sa * ay))) * AS3_NN(Vector3D *, scl)->x));
+		List_setNum(self->m, 4, (((((t * ax) * ay) - (sa * az))) * AS3_NN(Vector3D *, scl)->y));
+		List_setNum(self->m, 5, (((((t * ay) * ay) + ca)) * AS3_NN(Vector3D *, scl)->y));
+		List_setNum(self->m, 6, (((((t * ay) * az) + (sa * ax))) * AS3_NN(Vector3D *, scl)->y));
+		List_setNum(self->m, 8, (((((t * ax) * az) + (sa * ay))) * AS3_NN(Vector3D *, scl)->z));
+		List_setNum(self->m, 9, (((((t * ay) * az) - (sa * ax))) * AS3_NN(Vector3D *, scl)->z));
+		List_setNum(self->m, 10, (((((t * az) * az) + ca)) * AS3_NN(Vector3D *, scl)->z));
 	} else {
 		cx = cos(AS3_NN(Vector3D *, rot)->x);
 		sx = sin(AS3_NN(Vector3D *, rot)->x);
@@ -489,23 +508,23 @@ bool Matrix3D_recompose(Matrix3D *self, As3List *components, const char *orienta
 		sy = sin(AS3_NN(Vector3D *, rot)->y);
 		cz = cos(AS3_NN(Vector3D *, rot)->z);
 		sz = sin(AS3_NN(Vector3D *, rot)->z);
-		List_set(self->m, 0, any_num(((cy * cz) * AS3_NN(Vector3D *, scl)->x)));
-		List_set(self->m, 1, any_num(((cy * sz) * AS3_NN(Vector3D *, scl)->x)));
-		List_set(self->m, 2, any_num(((-sy) * AS3_NN(Vector3D *, scl)->x)));
-		List_set(self->m, 4, any_num((((((sx * sy) * cz) - (cx * sz))) * AS3_NN(Vector3D *, scl)->y)));
-		List_set(self->m, 5, any_num((((((sx * sy) * sz) + (cx * cz))) * AS3_NN(Vector3D *, scl)->y)));
-		List_set(self->m, 6, any_num(((sx * cy) * AS3_NN(Vector3D *, scl)->y)));
-		List_set(self->m, 8, any_num((((((cx * sy) * cz) + (sx * sz))) * AS3_NN(Vector3D *, scl)->z)));
-		List_set(self->m, 9, any_num((((((cx * sy) * sz) - (sx * cz))) * AS3_NN(Vector3D *, scl)->z)));
-		List_set(self->m, 10, any_num(((cx * cy) * AS3_NN(Vector3D *, scl)->z)));
+		List_setNum(self->m, 0, ((cy * cz) * AS3_NN(Vector3D *, scl)->x));
+		List_setNum(self->m, 1, ((cy * sz) * AS3_NN(Vector3D *, scl)->x));
+		List_setNum(self->m, 2, ((-sy) * AS3_NN(Vector3D *, scl)->x));
+		List_setNum(self->m, 4, (((((sx * sy) * cz) - (cx * sz))) * AS3_NN(Vector3D *, scl)->y));
+		List_setNum(self->m, 5, (((((sx * sy) * sz) + (cx * cz))) * AS3_NN(Vector3D *, scl)->y));
+		List_setNum(self->m, 6, ((sx * cy) * AS3_NN(Vector3D *, scl)->y));
+		List_setNum(self->m, 8, (((((cx * sy) * cz) + (sx * sz))) * AS3_NN(Vector3D *, scl)->z));
+		List_setNum(self->m, 9, (((((cx * sy) * sz) - (sx * cz))) * AS3_NN(Vector3D *, scl)->z));
+		List_setNum(self->m, 10, ((cx * cy) * AS3_NN(Vector3D *, scl)->z));
 	}
-	List_set(self->m, 3, any_num(0));
-	List_set(self->m, 7, any_num(0));
-	List_set(self->m, 11, any_num(0));
+	List_setNum(self->m, 3, 0);
+	List_setNum(self->m, 7, 0);
+	List_setNum(self->m, 11, 0);
 	List_setNum(self->m, 12, AS3_NN(Vector3D *, pos)->x);
 	List_setNum(self->m, 13, AS3_NN(Vector3D *, pos)->y);
 	List_setNum(self->m, 14, AS3_NN(Vector3D *, pos)->z);
-	List_set(self->m, 15, any_num(1));
+	List_setNum(self->m, 15, 1);
 	return true;
 	return false;
 }
@@ -645,19 +664,19 @@ void Matrix3D_pointAt(Matrix3D *self, Vector3D *pos, Vector3D *at, Vector3D *up)
 	List_setNum(self->m, 0, AS3_NN(Vector3D *, right)->x);
 	List_setNum(self->m, 1, AS3_NN(Vector3D *, right)->y);
 	List_setNum(self->m, 2, AS3_NN(Vector3D *, right)->z);
-	List_set(self->m, 3, any_num(0));
+	List_setNum(self->m, 3, 0);
 	List_setNum(self->m, 4, AS3_NN(Vector3D *, trueUp)->x);
 	List_setNum(self->m, 5, AS3_NN(Vector3D *, trueUp)->y);
 	List_setNum(self->m, 6, AS3_NN(Vector3D *, trueUp)->z);
-	List_set(self->m, 7, any_num(0));
+	List_setNum(self->m, 7, 0);
 	List_setNum(self->m, 8, AS3_NN(Vector3D *, dir)->x);
 	List_setNum(self->m, 9, AS3_NN(Vector3D *, dir)->y);
 	List_setNum(self->m, 10, AS3_NN(Vector3D *, dir)->z);
-	List_set(self->m, 11, any_num(0));
+	List_setNum(self->m, 11, 0);
 	List_setNum(self->m, 12, AS3_NN(Vector3D *, pos)->x);
 	List_setNum(self->m, 13, AS3_NN(Vector3D *, pos)->y);
 	List_setNum(self->m, 14, AS3_NN(Vector3D *, pos)->z);
-	List_set(self->m, 15, any_num(1));
+	List_setNum(self->m, 15, 1);
 }
 
 Vector3D *Matrix3D_transformVector(Matrix3D *self, Vector3D *v)
@@ -699,8 +718,12 @@ void Matrix3D_transpose(Matrix3D *self)
 	Number _t6;
 	AS3_SELF(self);
 	t = Matrix3D_get_rawData(self);
-	for (i = 0; i < 16; i++) {
-		_t1 = self->m, _t2 = i, _t6 = (_t3 = t, _t5 = (_t4 = ((as3_mod(i, 4)) * 4), (_t4 + AS3_INT(((Number)i / 4)))), List_getNum(_t3, AS3_INT(_t5))), List_setNum(_t1, _t2, _t6);
+	{
+		As3NumRw _nw0 = List_numRw(self->m);
+		const As3NumRo _nr0 = (t != self->m) ? List_numRo(t) : (As3NumRo){NULL, 0, 0};
+		for (i = 0; i < 16; i++) {
+			_t1 = self->m, _t2 = i, _t6 = (_t3 = t, _t5 = (_t4 = ((as3_mod(i, 4)) * 4), (_t4 + AS3_INT(((Number)i / 4)))), List_roGet(_nr0, _t3, AS3_INT(_t5))), List_rwSet(&_nw0, _t1, _t2, _t6);
+		}
 	}
 }
 

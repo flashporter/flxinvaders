@@ -2,11 +2,12 @@ as2c report
 classes written: 203
 parse errors: 0
 
-classes not linked (nothing the document classes reach names them; the Flash compiler leaves them out): 226
+classes not linked (nothing the document classes reach names them; the Flash compiler leaves them out): 227
   Accessibility
   AccessibilityProperties
   AsyncErrorEvent
   AudioPlaybackMode
+  Avm1Document
   Avm1Flash
   BitmapDataChannel
   BitmapFilterQuality

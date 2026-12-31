@@ -51,6 +51,7 @@ typedef struct GpuCmd {
 	uint8_t clipped;       /* cut to clipX, clipY, clipW, clipH by the players (a turned matrix with a clip: IMAGE; under a
 	                          rectangular mask, NativePicture_clipBegin: IMAGE, FILL, TRI) */
 	uint8_t upper;         /* the top screen's only: not in the stage's part on the lower screen (Gpu_upperOnly) */
+	uint8_t lowerOnly;     /* the lower screen's only: skipped on the top screen, still drawn in lower_stage (Gpu_lowerOnly) */
 	BitmapData *view;      /* the camera buffer this command draws into (gpuView); NULL = Gpu_screen */
 	int16_t dx;
 	BitmapData *target;    /* NULL = screen, else a gpuSurface bitmap */            /* right-eye shift (Stereo_dx when recorded) */
@@ -75,6 +76,8 @@ typedef struct GpuCmd {
 } GpuCmd;
 /* while true, the commands recorded are the top screen's only (PortHooks_upperOnly, platform/flash/port_hooks.h) */
 extern bool Gpu_upperOnly;
+/* while true, the commands recorded are skipped on the top screen and kept for PortHooks_bottomStage2d */
+extern bool Gpu_lowerOnly;
 bool Gpu_offsetsDrawn(const ColorTransform *ct, const char *blend); /* a draw with these needs no layer made by the CPU */
 typedef struct GpuSeg {
 	float sx, sy, sw, sh;  /* the piece of src */
@@ -293,6 +296,7 @@ bool Gpu_gradientStrip(BitmapData *self, int32_t x, int32_t y, int32_t w, int32_
 bool Gpu_gradientStripRoom(void); /* one more strip fits in this frame */
 /* drawing into bd is recorded now (the stage picture, a camera view, a GPU surface) */
 /* a Bitmap of the display list shows bd: see canvas_early in gpu.c */
+void Gpu_solidClone(const BitmapData *front, const BitmapData *back);
 void Gpu_stageBitmap(BitmapData *bd);
 /* a copy into a recorded picture that lands wholly beside it (gpu.c copy_record culls it, after a long way there) */
 bool Gpu_copyOutside(const BitmapData *self, const Rectangle *r, const Point *p);

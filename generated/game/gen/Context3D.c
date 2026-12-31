@@ -273,7 +273,7 @@ void Context3D_setSamplerStateAt(Context3D *self, int32_t sampler, const char *w
 		AS3_STORE_FIELD(As3List *, self, self->samplerStates, LIST_NUMS((-1), (-1), (-1), (-1), (-1), (-1), (-1), (-1)));
 		AS3_STORE_FIELD(As3List *, self, self->samplerFixed, LIST(any_bool(false), any_bool(false), any_bool(false), any_bool(false), any_bool(false), any_bool(false), any_bool(false), any_bool(false)));
 	}
-	List_set(self->samplerStates, sampler, any_num(((((int32_t)((uint32_t)w << (20 & 31))) | ((int32_t)((uint32_t)m << (24 & 31)))) | ((int32_t)((uint32_t)f << (28 & 31))))));
+	List_setNum(self->samplerStates, sampler, ((((int32_t)((uint32_t)w << (20 & 31))) | ((int32_t)((uint32_t)m << (24 & 31)))) | ((int32_t)((uint32_t)f << (28 & 31)))));
 	List_set(self->samplerFixed, sampler, any_bool(true));
 }
 
@@ -322,9 +322,13 @@ void Context3D_setProgramConstantsFromVector(Context3D *self, const char *progra
 		Stage3DRender_copyConstants(constants, AS3_INT(((Number)firstRegister * 4)), data, AS3_INT(((Number)registers * 4)));
 		return;
 	}
-	for (i = 0; i < ((Number)registers * 4); i++) {
-		if (((((Number)firstRegister * 4) + i) < AS3_NN(As3List *, constants)->length) && ((int64_t)i < (int64_t)(AS3_NN(As3List *, data)->length))) {
-			List_set(constants, AS3_INT((((Number)firstRegister * 4) + i)), any_num(List_getNum(data, i)));
+	{
+		As3NumRw _nw0 = List_numRw(constants);
+		const As3NumRo _nr0 = (data != constants) ? List_numRo(data) : (As3NumRo){NULL, 0, 0};
+		for (i = 0; i < ((Number)registers * 4); i++) {
+			if (((((Number)firstRegister * 4) + i) < AS3_NN(As3List *, constants)->length) && ((int64_t)i < (int64_t)(AS3_NN(As3List *, data)->length))) {
+				List_rwSet(&_nw0, constants, AS3_INT((((Number)firstRegister * 4) + i)), List_roGet(_nr0, data, i));
+			}
 		}
 	}
 }
@@ -340,9 +344,13 @@ void Context3D_setProgramConstantsFromMatrix(Context3D *self, const char *progra
 		Stage3DRender_copyConstants(constants, AS3_INT(((Number)firstRegister * 4)), self->matrixScratch, 16);
 		return;
 	}
-	for (i = 0; i < 16; i++) {
-		if ((((Number)firstRegister * 4) + i) < AS3_NN(As3List *, constants)->length) {
-			List_set(constants, AS3_INT((((Number)firstRegister * 4) + i)), any_num(List_getNum(self->matrixScratch, i)));
+	{
+		As3NumRw _nw0 = List_numRw(constants);
+		const As3NumRo _nr0 = (self->matrixScratch != constants) ? List_numRo(self->matrixScratch) : (As3NumRo){NULL, 0, 0};
+		for (i = 0; i < 16; i++) {
+			if ((((Number)firstRegister * 4) + i) < AS3_NN(As3List *, constants)->length) {
+				List_rwSet(&_nw0, constants, AS3_INT((((Number)firstRegister * 4) + i)), List_roGet(_nr0, self->matrixScratch, i));
+			}
 		}
 	}
 }
@@ -717,6 +725,7 @@ const char *Context3D_get_driverInfo(Context3D *self)
 void Context3D_dispose(Context3D *self)
 {
 	AS3_SELF(self);
+	Stage3DRender_disposeResource((void *)self->backBuffer, 3);
 	self->disposed = true;
 	AS3_STORE_FIELD(BitmapData *, self, self->backBuffer, NULL);
 	AS3_STORE_FIELD(BitmapData *, self, self->backDepth, NULL);

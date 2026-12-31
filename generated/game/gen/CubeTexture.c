@@ -104,24 +104,149 @@ void CubeTexture_uploadFromByteArray(CubeTexture *self, As3Bytes *data, uint32_t
 
 void CubeTexture_uploadCompressedTextureFromByteArray(CubeTexture *self, As3Bytes *data, uint32_t byteArrayOffset, bool async)
 {
-	int32_t pos = 0;
 	AS3_SELF(self);
-	/* Compressed cube ATF (DXT/PVRTC/ETC1) has no decoder in this runtime yet: report */
-	/* the unsupported format once instead of silently drawing nothing. */
-	if (((((data != NULL) && ((int64_t)(AS3_NN(As3Bytes *, data)->length) >= (int64_t)((int64_t)byteArrayOffset + 12))) && (As3Bytes_get(data, (int32_t)(byteArrayOffset)) == 65)) && (As3Bytes_get(data, (int32_t)(uint32_t)(((int64_t)byteArrayOffset + 1))) == 84)) && (As3Bytes_get(data, (int32_t)(uint32_t)(((int64_t)byteArrayOffset + 2))) == 70)) {
-		pos = (int32_t)(uint32_t)(((int64_t)byteArrayOffset + (((As3Bytes_get(data, (int32_t)(uint32_t)(((int64_t)byteArrayOffset + 6))) == 255) ? 12 : 6))));
-		if ((int64_t)pos < (int64_t)(AS3_NN(As3Bytes *, data)->length)) {
-			Stage3DRender_atfUnsupported((As3Bytes_get(data, pos) & 127));
-		}
-	}
+	CubeTexture_uploadCubeAtf((CubeTexture *)self, data, byteArrayOffset);
 	if (async) {
 		TextureBase_readySoon((TextureBase *)self);
 	}
 }
 
+void CubeTexture_uploadCubeAtf(CubeTexture *self, As3Bytes *data, uint32_t byteArrayOffset)
+{
+	int32_t version = 0;
+	int32_t pos = 0;
+	int32_t fmtByte = 0;
+	int32_t fmt = 0;
+	int32_t w = 0;
+	int32_t h = 0;
+	int32_t mips = 0;
+	int32_t faceBytes = 0;
+	int32_t f0 = 0;
+	BitmapData *pic0 = NULL;
+	int32_t gpuFormats = 0;
+	int32_t face = 0;
+	int32_t mw = 0;
+	int32_t mh = 0;
+	BitmapData *etc = NULL;
+	int32_t m = 0;
+	int32_t g = 0;
+	int32_t len = 0;
+	int32_t etcBlockBytes = 0;
+	AS3_SELF(self);
+	if ((data == NULL) || ((int64_t)(AS3_NN(As3Bytes *, data)->length) < (int64_t)((int64_t)byteArrayOffset + 10))) {
+		return;
+	}
+	if (((As3Bytes_get(data, (int32_t)(byteArrayOffset)) != 65) || (As3Bytes_get(data, (int32_t)(uint32_t)(((int64_t)byteArrayOffset + 1))) != 84)) || (As3Bytes_get(data, (int32_t)(uint32_t)(((int64_t)byteArrayOffset + 2))) != 70)) {
+		return;
+	}
+	version = 0;
+	if (As3Bytes_get(data, (int32_t)(uint32_t)(((int64_t)byteArrayOffset + 6))) == 255) {
+		version = (As3Bytes_get(data, (int32_t)(uint32_t)(((int64_t)byteArrayOffset + 7))) & 255);
+		pos = (int32_t)(uint32_t)(((int64_t)byteArrayOffset + 12));
+	} else {
+		pos = (int32_t)(uint32_t)(((int64_t)byteArrayOffset + 6));
+	}
+	if ((int64_t)((int64_t)pos + 4) > (int64_t)(AS3_NN(As3Bytes *, data)->length)) {
+		return;
+	}
+	fmtByte = (As3Bytes_get(data, pos) & 255);
+	fmt = (fmtByte & 0x7f);
+	w = ((int32_t)((uint32_t)1 << (((As3Bytes_get(data, (int32_t)(uint32_t)(((int64_t)pos + 1))) & 31)) & 31)));
+	h = ((int32_t)((uint32_t)1 << (((As3Bytes_get(data, (int32_t)(uint32_t)(((int64_t)pos + 2))) & 31)) & 31)));
+	mips = (As3Bytes_get(data, (int32_t)(uint32_t)(((int64_t)pos + 3))) & 255);
+	pos += 4;
+	if (((((w <= 0) || (h <= 0)) || (w != h)) || (w > 2048)) || (mips <= 0)) {
+		return;
+	}
+	if ((fmt == 0) || (fmt == 1)) {
+		faceBytes = AS3_INT((((Number)w * h) * 4));
+		for (f0 = 0; f0 < 6; f0++) {
+			if ((int64_t)((int64_t)pos + faceBytes) > (int64_t)(AS3_NN(As3Bytes *, data)->length)) {
+				return;
+			}
+			pic0 = Stage3DRender_textureFromByteArray(w, h, 0, (const As3Bytes *)data, pos);
+			if (pic0 != NULL) {
+				/* Adobe ATF cubemaps store faces in [-X,+X,-Y,+Y,-Z,+Z] order; Stage3D uses [+X,-X,+Y,-Y,+Z,-Z]. */
+				List_set(self->faces, (f0 ^ 1), any_obj(pic0));
+				Stage3DRender_setTextureMeta(pic0, 0, false);
+			}
+			pos += faceBytes;
+		}
+		if (!any_is_null(List_get(self->faces, 0))) {
+			AS3_STORE_FIELD(BitmapData *, self, self->bitmapData, ((BitmapData *)List_getObj(self->faces, 0)));
+			self->size = w;
+			self->width = w;
+			self->height = h;
+		}
+		return;
+	}
+	if (((fmt == 3) || (fmt == 12)) || (fmt == 5)) {
+		gpuFormats = ((version < 3) ? 3 : 4);
+		for (face = 0; face < 6; face++) {
+			mw = w;
+			mh = h;
+			etc = NULL;
+			for (m = 0; m < mips; m++) {
+				for (g = 0; g < gpuFormats; g++) {
+					if (version == 0) {
+						if ((int64_t)((int64_t)pos + 3) > (int64_t)(AS3_NN(As3Bytes *, data)->length)) {
+							return;
+						}
+						len = (((((int32_t)((uint32_t)((As3Bytes_get(data, pos) & 255)) << (16 & 31)))) | (((int32_t)((uint32_t)((As3Bytes_get(data, (int32_t)(uint32_t)(((int64_t)pos + 1))) & 255)) << (8 & 31))))) | ((As3Bytes_get(data, (int32_t)(uint32_t)(((int64_t)pos + 2))) & 255)));
+						pos += 3;
+					} else {
+						if ((int64_t)((int64_t)pos + 4) > (int64_t)(AS3_NN(As3Bytes *, data)->length)) {
+							return;
+						}
+						len = ((((((int32_t)((uint32_t)((As3Bytes_get(data, pos) & 255)) << (24 & 31)))) | (((int32_t)((uint32_t)((As3Bytes_get(data, (int32_t)(uint32_t)(((int64_t)pos + 1))) & 255)) << (16 & 31))))) | (((int32_t)((uint32_t)((As3Bytes_get(data, (int32_t)(uint32_t)(((int64_t)pos + 2))) & 255)) << (8 & 31))))) | ((As3Bytes_get(data, (int32_t)(uint32_t)(((int64_t)pos + 3))) & 255)));
+						pos += 4;
+					}
+					if ((len < 0) || ((int64_t)((int64_t)pos + len) > (int64_t)(AS3_NN(As3Bytes *, data)->length))) {
+						return;
+					}
+					if ((g == 2) && (len > 0)) {
+						if (etc != NULL) {
+							Stage3DRender_addETC1Level(etc, mw, mh, (const As3Bytes *)data, pos, len);
+						} else {
+							if (fmt == 5) {
+								etcBlockBytes = AS3_INT((((Number)(AS3_SAR((int32_t)(uint32_t)((((int64_t)mw + 3))), 2)) * (AS3_SAR((int32_t)(uint32_t)((((int64_t)mh + 3))), 2))) * 8));
+								etc = ((len >= ((Number)etcBlockBytes * 2)) ? Stage3DRender_textureFromETC1Alpha(mw, mh, (const As3Bytes *)data, pos) : Stage3DRender_textureFromETC1(mw, mh, (const As3Bytes *)data, pos));
+							} else {
+								etc = Stage3DRender_textureFromETC1(mw, mh, (const As3Bytes *)data, pos);
+							}
+							if (etc != NULL) {
+								/* Adobe ATF cubemaps store faces in [-X,+X,-Y,+Y,-Z,+Z] order; Stage3D uses [+X,-X,+Y,-Y,+Z,-Z]. */
+								List_set(self->faces, (face ^ 1), any_obj(etc));
+								Stage3DRender_setTextureMeta(etc, 0, false);
+							}
+						}
+					}
+					pos += len;
+				}
+				mw = AS3_INT(Math_max(1, AS3_SAR(mw, 1)));
+				mh = AS3_INT(Math_max(1, AS3_SAR(mh, 1)));
+			}
+		}
+		if (!any_is_null(List_get(self->faces, 0))) {
+			AS3_STORE_FIELD(BitmapData *, self, self->bitmapData, ((BitmapData *)List_getObj(self->faces, 0)));
+			self->size = w;
+			self->width = w;
+			self->height = h;
+		}
+		return;
+	}
+	Stage3DRender_atfUnsupported(fmt);
+}
+
 void CubeTexture_dispose(CubeTexture *self)
 {
+	int32_t i = 0;
 	AS3_SELF(self);
+	for (i = 0; (int64_t)i < (int64_t)(List_length(AS3_NN(As3List *, self->faces))); i++) {
+		if (!any_is_null(List_get(self->faces, i))) {
+			Stage3DRender_disposeResource(((void *)List_getObj(self->faces, i)), 1);
+		}
+	}
 	AS3_STORE_FIELD(As3List *, self, self->faces, List_new());
 	SUPER(TextureBase_dispose((TextureBase *)self));
 }

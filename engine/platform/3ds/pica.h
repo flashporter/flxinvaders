@@ -95,8 +95,8 @@ static inline bool Pica_encode(const PicaOp *op, uint32_t descId, uint32_t *word
 
 /* One vertex shader program: its instruction words and the operand descriptor
  * table they index (the DESC field is a descriptor's word offset). */
-#define PICA_MAX_CODE 256
-#define PICA_MAX_DESC 64
+#define PICA_MAX_CODE 384
+#define PICA_MAX_DESC 128
 
 typedef struct {
 	uint32_t code[PICA_MAX_CODE];
@@ -201,9 +201,9 @@ static inline bool Pica_programIf(PicaProgram *p, int op, uint8_t src1, uint8_t 
 		p->desc[p->descCount++] = desc;
 	}
 	/* format 1c: DESC (word offset in the operand descriptor table),
-	   SRC2, SRC1, IDX, 3 CMPY, 3 CMPX, 5 opcode (CMP = 0x2E) */
+	   SRC2, SRC1, IDX, 3 CMPY, 3 CMPX, 5 opcode (CMP is 0x2E and 0x2F of six bits: the lowest is CMPX's) */
 	p->code[p->codeCount++] = (uint32_t)id | ((uint32_t)(src2 & 0x1F) << 7) | ((uint32_t)(src1 & 0x7F) << 12) |
-		((uint32_t)op << 21) | ((uint32_t)op << 24) | (0x0Eu << 27);
+		((uint32_t)op << 21) | ((uint32_t)op << 24) | (0x17u << 27);
 	int jump = pica_jmpc(p, false); /* REFX 0: jump to the else part when the comparison is false */
 	if (jump < 0) {
 		return false;
@@ -259,6 +259,7 @@ typedef struct {
 	int uniformCount;
 	PicaOutput outputs[PICA_MAX_OUTPUTS];
 	int outputCount;
+	uint16_t inputMask;
 } PicaShader;
 
 static inline void Pica_shaderInit(PicaShader *s)
@@ -266,6 +267,7 @@ static inline void Pica_shaderInit(PicaShader *s)
 	Pica_programInit(&s->program);
 	s->uniformCount = 0;
 	s->outputCount = 0;
+	s->inputMask = 0;
 }
 
 /* The shader binary (DVLB) in libctru's layout (source/gpu/shbin.c): header
@@ -275,7 +277,7 @@ static inline void Pica_shaderInit(PicaShader *s)
  * symbol table (the names) and the output table.  Returns the size in bytes, 0
  * when `size` is too small. */
 static inline uint32_t pica_write(const PicaProgram *p, const PicaUniform *uniforms, int uniformCount,
-	const PicaOutput *outputs, int outputCount, void *out, uint32_t size)
+	const PicaOutput *outputs, int outputCount, uint16_t inputMask, void *out, uint32_t size)
 {
 	uint32_t symbolBytes = 0;
 	for (int i = 0; i < uniformCount; i++) {
@@ -318,16 +320,19 @@ static inline uint32_t pica_write(const PicaProgram *p, const PicaUniform *unifo
 	e[1] = 0x00001002u;           /* vertex shader entry (bits 16-23 = 0), no merged outmaps */
 	e[2] = 0;                     /* mainOffset */
 	e[3] = (uint32_t)p->codeCount; /* endmainOffset */
-	e[4] = outmapMask << 16;      /* outmapMask (verified with picasso) */
+	e[4] = (outmapMask << 16) | (uint32_t)(inputMask != 0 ? inputMask : 0xFFFFu); /* outmapMask + inputMask (matches picasso) */
 	/* the tables, in words from the DVLE start: const (none), uniform, symbols, output */
 	uint32_t uniformAt = 16;
 	uint32_t symbolAt = uniformAt + (uint32_t)uniformCount * 2;
 	uint32_t outputAt = symbolAt + symbolBytes / 4;
 	e[6] = 16 * 4;
 	e[7] = 0;
+	e[8] = outputAt * 4;          /* labelTableOffset (matches picasso) */
+	e[9] = 0;
 	e[12] = uniformAt * 4;
 	e[13] = (uint32_t)uniformCount;
 	e[14] = symbolAt * 4;
+	e[15] = symbolBytes;
 	e[10] = outputAt * 4;
 	e[11] = (uint32_t)outputCount;
 	uint32_t symbolOffset = 0;
@@ -352,12 +357,12 @@ static inline uint32_t pica_write(const PicaProgram *p, const PicaUniform *unifo
 
 static inline uint32_t Pica_writeDvlb(const PicaProgram *p, void *out, uint32_t size)
 {
-	return pica_write(p, NULL, 0, NULL, 0, out, size);
+	return pica_write(p, NULL, 0, NULL, 0, 0xFFFFu, out, size);
 }
 
 static inline uint32_t Pica_writeShader(const PicaShader *s, void *out, uint32_t size)
 {
-	return pica_write(&s->program, s->uniforms, s->uniformCount, s->outputs, s->outputCount, out, size);
+	return pica_write(&s->program, s->uniforms, s->uniformCount, s->outputs, s->outputCount, s->inputMask, out, size);
 }
 
 /* The encoder's own checks against the documented layouts (a few hand-decoded
@@ -436,7 +441,7 @@ static inline int Pica_selfCheck(void)
 	    !Pica_programAdd(&prog, &addop) || !Pica_programEif(&prog)) {
 		failures++;
 	} else if (prog.codeCount != 5 || prog.branchCount != 0 || /* eif closed the if and the els */
-	           (prog.code[0] >> 27) != 0x0Eu ||                    /* CMP */
+	           (prog.code[0] >> 27) != 0x17u ||                    /* CMP */
 	           ((prog.code[1] >> 10) & 0xFFF) != 3 ||              /* if's JMPC -> els */
 	           (prog.code[1] >> 26) != PICA_OP_JMPC ||
 	           ((prog.code[3] >> 10) & 0xFFF) != 5) {              /* els's JMPC -> end */

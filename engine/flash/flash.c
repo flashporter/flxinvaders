@@ -2,6 +2,8 @@
 #include "../as3/as3rt.h" /* As3FieldInfo: the reflection of BitmapData below */
 #include "gpu.h"
 #include "readahead.h"
+#include "../platform/common/frame_trace.h"
+#include "filters.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h> /* getenv */
@@ -669,7 +671,9 @@ uint32_t BitmapData_packUrgent(void)
 			inVain = 0;
 			packed++;
 			BitmapData_sheets = BitmapData_sheets || size == 0;
-			as3_gc_drop(old); /* (else the collection takes it) */
+			if (as3_gc_dropForRequest(old)) {
+				break; /* one real fit, before another sheet or a new packing spare */
+			}
 			if (urgentSpare == NULL) {
 				urgentSpare = as3_gc_try(URGENT_SPARE, true);
 			}
@@ -967,6 +971,7 @@ uint32_t *BitmapData_pixelsNow(const BitmapData *cbd)
 }
 
 uint32_t BitmapData_smoothLooked;
+uint32_t BitmapData_turnedLooked;
 
 /* flash.h BITMAP_OWN: views look at bd's pixels, and bd is about to be written: bd gets a copy of its own,
    the views keep the block as it was */
@@ -1029,7 +1034,9 @@ void BitmapData_fromEmbed(BitmapData *self, const char *embedName)
 BitmapData *BitmapData_clone(const BitmapData *self)
 {
 	if (BITMAP_ONE_COLOUR(self) && !self->ctPending) { /* never used: the copy is only its colour as well */
-		return BitmapData_new(self->width, self->height, self->transparent, self->lazyColor);
+		BitmapData *copy = BitmapData_new(self->width, self->height, self->transparent, self->lazyColor);
+		Gpu_solidClone(self, copy);
+		return copy;
 	}
 	if (self->ctPending) { /* (without one a packed picture or a view stays as it is: tests @pack_squares) */
 		BITMAP_SETTLE(self);
@@ -1554,8 +1561,38 @@ static bool copy_changed(uint32_t *restrict d, const uint32_t *restrict s, int32
 			d[i] = s[i] | force;
 		}
 	}
-	*left = from < *left ? from : *left;
-	*right = to > *right ? to : *right;
+	*left = from;
+	*right = to;
+	return true;
+}
+
+/* The most recent large copies, one changed span per row. No bitmap
+   pointers are retained. A collision or a missed upload falls back to
+   the rectangle covering all the changes. */
+enum { COPY_ROWS = 1024, COPY_SLOTS = 2 };
+typedef struct {
+	uint32_t serial, before, after;
+	int16_t x[COPY_ROWS][2];
+} CopyRows;
+static AS3_PLAIN CopyRows copyRows[COPY_SLOTS];
+
+bool BitmapData_copyBand(const BitmapData *bd, uint32_t since, int32_t y, int32_t box[4])
+{
+	const CopyRows *rows = &copyRows[bd->serial % COPY_SLOTS];
+	if (!bd->serial || rows->serial != bd->serial || rows->before != since || rows->after != bd->gen ||
+		bd->height > COPY_ROWS || y < -7 || y >= bd->height + 8) {
+		return false;
+	}
+	const int first = y < 0 ? 0 : y < bd->height ? y : bd->height - 1;
+	const int end = y + 8 < bd->height ? y + 8 : bd->height;
+	int l = bd->width, r = 0;
+	for (int j = first; j < end; j++) {
+		if (rows->x[j][1] > 0) {
+			l = rows->x[j][0] < l ? rows->x[j][0] : l;
+			r = rows->x[j][1] > r ? rows->x[j][1] : r;
+		}
+	}
+	box[0] = l, box[2] = r;
 	return true;
 }
 
@@ -1605,9 +1642,23 @@ static void BitmapData_copyPixels_impl(BitmapData *self, const BitmapData *sourc
 	}
 	if (looks) {
 		int32_t left = w, right = 0, top = h, low = 0;
+		CopyRows *rows = NULL;
+		if (self->height <= COPY_ROWS && self->width <= INT16_MAX && self->serial &&
+			self->gen == before + 1 && self->allGen != self->gen) {
+			rows = &copyRows[self->serial % COPY_SLOTS];
+			rows->serial = self->serial, rows->before = before, rows->after = self->gen;
+			memset(rows->x, 0, (size_t)self->height * sizeof rows->x[0]);
+		}
 		for (int32_t j = 0; j < h; j++) {
+			int32_t first = w, end = 0;
 			if (copy_changed(&self->pixels[(dy0 + j) * self->width + dx0], &source->pixels[(sy0 + j) * source->width + sx0], w,
-				self->transparent ? force : 0xFF000000u, &left, &right)) {
+				self->transparent ? force : 0xFF000000u, &first, &end)) {
+				if (rows != NULL) {
+					rows->x[dy0 + j][0] = (int16_t)(dx0 + first);
+					rows->x[dy0 + j][1] = (int16_t)(dx0 + end);
+				}
+				left = first < left ? first : left;
+				right = end > right ? end : right;
 				top = j < top ? j : top;
 				low = j + 1;
 			}
@@ -2160,6 +2211,140 @@ static bool draw_turned(BitmapData *self, const BitmapData *source, const Matrix
 	return true;
 }
 
+/* One source, independent destination rows. The caller prepares the
+   interpolation tables and collects counters only after both jobs finish. */
+typedef struct {
+	BitmapData *target;
+	const BitmapData *source;
+	Matrix matrix;
+	IRect bounds;
+	const int32_t *fxs;
+	int32_t from, to, maxY, lastX;
+	uint32_t force;
+	bool intoAlpha, over;
+	NativeBlendMode mode;
+	const CtRun *ct;
+	uint32_t looked[2];
+} SmoothRows;
+
+static void smooth_rows(void *ctx, int32_t begin, int32_t end)
+{
+	SmoothRows *job = ctx;
+	BitmapData *self = job->target;
+	const BitmapData *source = job->source;
+	const Matrix m = job->matrix;
+	const IRect c = job->bounds;
+	const int32_t *fxs = job->fxs;
+	const int32_t from = job->from, to = job->to, maxY = job->maxY, lastX = job->lastX;
+	const uint32_t force = job->force;
+	const bool intoAlpha = job->intoAlpha, over_ = job->over;
+	const NativeBlendMode mode = job->mode;
+	const int32_t height = c.y1 - c.y0;
+	const int32_t first = begin == 0 ? 0 : height / 2, endRow = end == 2 ? height : height / 2;
+	uint32_t looked = 0;
+	const float perColumn = (float)(m.a / 65536.0);
+	for (int32_t y = c.y0 + first; y < c.y0 + endRow; y++) {
+		Number syf = (y + 0.5 - m.ty) / m.d - 0.5;
+		if (syf + 0.5 < 0 || syf + 0.5 >= source->height) {
+			continue;
+		}
+		int32_t fy = (int32_t)as3_floor(syf * 65536.0);
+		fy = fy < 0 ? 0 : fy > maxY ? maxY : fy;
+		int32_t y0 = fy >> 16, y1 = y0 + 1 < source->height ? y0 + 1 : y0;
+		uint32_t wy = ((uint32_t)fy >> 8) & 255;
+		const uint32_t *row0 = &source->pixels[y0 * source->width], *row1 = &source->pixels[y1 * source->width];
+		uint32_t *drow = &self->pixels[y * self->width];
+		/* the source columns up to runEnd are one colour in both rows, from the one that was looked at on */
+		int32_t runEnd = -1, have = -2;
+		uint32_t haveRb = 0, haveG = 0; /* column `have`: both rows mixed by wy, 8.8 bits a channel (opaque pixels) */
+		for (int32_t x = from; x < to; x++) {
+			looked++;
+			int32_t fx = fxs[x - c.x0];
+			int32_t x0 = fx >> 16, x1 = x0 < lastX ? x0 + 1 : x0;
+			if (over_) { /* what most pixels of a drawing are: nothing, or inside an area of one colour */
+				uint32_t one = row0[x0];
+				if (x0 > runEnd && row1[x0] == one) {
+					runEnd = x0;
+					while (runEnd < lastX && row0[runEnd + 1] == one && row1[runEnd + 1] == one) { runEnd++; }
+				}
+				one |= force;
+				if (x1 <= runEnd && (one >> 24 == 0 || one >> 24 == 255)) {
+					int32_t more = 0; /* the pixels after this one that are the same */
+					if (runEnd == lastX) {
+						more = to - 1 - x;
+					} else if (runEnd - x0 > 1) { /* (about so many at this scale, then back to the last one that is) */
+						const float about = (float)((runEnd << 16) - fx) * perColumn;
+						more = about < (float)(to - 1 - x) ? (int32_t)about : to - 1 - x;
+						while (more > 0 && fxs[x + more - c.x0] >> 16 >= runEnd) { more--; }
+					}
+					if (one != 0 && one >> 24 == 255) {
+						for (uint32_t *d = &drow[x], *end = d + more; d <= end; d++) { *d = one; }
+					}
+					x += more;
+					continue;
+				}
+			}
+			uint32_t p00 = row0[x0] | force, p10 = row0[x1] | force, p01 = row1[x0] | force, p11 = row1[x1] | force;
+			uint32_t any = p00 | p10 | p01 | p11, all = p00 & p10 & p01 & p11;
+			if (over_ && any >> 24 == 0) {
+				continue;
+			}
+			uint32_t wx = ((uint32_t)fx >> 8) & 255;
+			uint32_t sp;
+			if (all >> 24 == 255) {
+				/* all four opaque: plain interpolation per channel, first down the columns (two channels at once, and the
+				   right column is the next pixel's left one), then across: the same sum as of the four weights */
+				uint32_t leftRb = haveRb, leftG = haveG;
+				if (have != x0) {
+					leftRb = (p00 & 0xFF00FFu) * (256 - wy) + (p01 & 0xFF00FFu) * wy;
+					leftG = ((p00 >> 8) & 255) * (256 - wy) + ((p01 >> 8) & 255) * wy;
+				}
+				haveRb = (p10 & 0xFF00FFu) * (256 - wy) + (p11 & 0xFF00FFu) * wy;
+				haveG = ((p10 >> 8) & 255) * (256 - wy) + ((p11 >> 8) & 255) * wy;
+				have = x1;
+				uint32_t r = ((leftRb >> 16) * (256 - wx) + (haveRb >> 16) * wx) >> 16;
+				uint32_t g = (leftG * (256 - wx) + haveG * wx) >> 16;
+				uint32_t b = ((leftRb & 0xFFFF) * (256 - wx) + (haveRb & 0xFFFF) * wx) >> 16;
+				sp = 0xFF000000u | (r << 16) | (g << 8) | b;
+			} else {
+				/* interpolate with colours weighted by their alpha (premultiplied) */
+				uint32_t w00 = (256 - wx) * (256 - wy), w10 = wx * (256 - wy), w01 = (256 - wx) * wy, w11 = wx * wy; /* sum = 65536 */
+				uint32_t a00 = p00 >> 24, a10 = p10 >> 24, a01 = p01 >> 24, a11 = p11 >> 24;
+				uint32_t a00w = a00 * w00, a10w = a10 * w10, a01w = a01 * w01, a11w = a11 * w11;
+				uint32_t aw = (a00w + a10w + a01w + a11w) >> 8; /* alpha * 256 */
+				if (aw == 0) {
+					if (mode != BLEND_REPLACE) {
+						continue;
+					}
+					sp = 0;
+				} else {
+					uint32_t k00 = a00w >> 8, k10 = a10w >> 8, k01 = a01w >> 8, k11 = a11w >> 8;
+					uint32_t r, g, b;
+					if ((any ^ all) << 8 == 0 && k00 + k10 + k01 + k11 == aw) { /* one colour, only the alpha differs: an edge */
+						r = (p00 >> 16) & 255, g = (p00 >> 8) & 255, b = p00 & 255;
+					} else {
+						uint32_t inv = recip32_fast(aw);
+						r = div_by(((p00 >> 16) & 255) * k00 + ((p10 >> 16) & 255) * k10 + ((p01 >> 16) & 255) * k01 + ((p11 >> 16) & 255) * k11, aw, inv);
+						g = div_by(((p00 >> 8) & 255) * k00 + ((p10 >> 8) & 255) * k10 + ((p01 >> 8) & 255) * k01 + ((p11 >> 8) & 255) * k11, aw, inv);
+						b = div_by((p00 & 255) * k00 + (p10 & 255) * k10 + (p01 & 255) * k01 + (p11 & 255) * k11, aw, inv);
+					}
+					uint32_t a = aw >> 8;
+					sp = ((a > 255 ? 255 : a) << 24) | ((r > 255 ? 255 : r) << 16) | ((g > 255 ? 255 : g) << 8) | (b > 255 ? 255 : b);
+				}
+			}
+			if (over_) {
+				draw_over(&drow[x], sp, intoAlpha);
+				continue;
+			}
+			if (job->ct) {
+				sp = ct_pixel(job->ct, sp);
+			}
+			drow[x] = blend(mode, sp, drow[x], self->transparent);
+		}
+	}
+	job->looked[begin] = looked;
+}
+
 static void BitmapData_draw_impl(BitmapData *self, const BitmapData *source, const Matrix *matrix,
 	const ColorTransform *colorTransform, NativeBlendMode mode, const Rectangle *clipRect, bool smoothing)
 {
@@ -2283,106 +2468,19 @@ static void BitmapData_draw_impl(BitmapData *self, const BitmapData *source, con
 		int32_t from = c.x0, to = c.x1;
 		while (from < to && fxs[from - c.x0] < 0) { from++; }
 		while (to > from && fxs[to - 1 - c.x0] < 0) { to--; }
-		const float perColumn = (float)(m.a / 65536.0);
-		for (int32_t y = c.y0; y < c.y1; y++) {
-			Number syf = (y + 0.5 - m.ty) / m.d - 0.5;
-			if (syf + 0.5 < 0 || syf + 0.5 >= source->height) {
-				continue;
+		SmoothRows job = {self, source, m, c, fxs, from, to, maxY, lastX, force, intoAlpha,
+			over_, mode, colorTransform ? &ct : NULL, {0, 0}};
+		if (FlashParallel_split && over_ && self->pixels != source->pixels &&
+			(int64_t)(to - from) * (c.y1 - c.y0) >= 32768) {
+			if (recip25[1] == 0) {
+				recip25_init();
 			}
-			int32_t fy = (int32_t)as3_floor(syf * 65536.0);
-			fy = fy < 0 ? 0 : fy > maxY ? maxY : fy;
-			int32_t y0 = fy >> 16, y1 = y0 + 1 < source->height ? y0 + 1 : y0;
-			uint32_t wy = ((uint32_t)fy >> 8) & 255;
-			const uint32_t *row0 = &source->pixels[y0 * source->width], *row1 = &source->pixels[y1 * source->width];
-			uint32_t *drow = &self->pixels[y * self->width];
-			/* the source columns up to runEnd are one colour in both rows, from the one that was looked at on */
-			int32_t runEnd = -1, have = -2;
-			uint32_t haveRb = 0, haveG = 0; /* column `have`: both rows mixed by wy, 8.8 bits a channel (opaque pixels) */
-			for (int32_t x = from; x < to; x++) {
-				BitmapData_smoothLooked++;
-				int32_t fx = fxs[x - c.x0];
-				int32_t x0 = fx >> 16, x1 = x0 < lastX ? x0 + 1 : x0;
-				if (over_) { /* what most pixels of a drawing are: nothing, or inside an area of one colour */
-					uint32_t one = row0[x0];
-					if (x0 > runEnd && row1[x0] == one) {
-						runEnd = x0;
-						while (runEnd < lastX && row0[runEnd + 1] == one && row1[runEnd + 1] == one) { runEnd++; }
-					}
-					one |= force;
-					if (x1 <= runEnd && (one >> 24 == 0 || one >> 24 == 255)) {
-						int32_t more = 0; /* the pixels after this one that are the same */
-						if (runEnd == lastX) {
-							more = to - 1 - x;
-						} else if (runEnd - x0 > 1) { /* (about so many at this scale, then back to the last one that is) */
-							const float about = (float)((runEnd << 16) - fx) * perColumn;
-							more = about < (float)(to - 1 - x) ? (int32_t)about : to - 1 - x;
-							while (more > 0 && fxs[x + more - c.x0] >> 16 >= runEnd) { more--; }
-						}
-						if (one != 0 && one >> 24 == 255) {
-							for (uint32_t *d = &drow[x], *end = d + more; d <= end; d++) { *d = one; }
-						}
-						x += more;
-						continue;
-					}
-				}
-				uint32_t p00 = row0[x0] | force, p10 = row0[x1] | force, p01 = row1[x0] | force, p11 = row1[x1] | force;
-				uint32_t any = p00 | p10 | p01 | p11, all = p00 & p10 & p01 & p11;
-				if (over_ && any >> 24 == 0) {
-					continue;
-				}
-				uint32_t wx = ((uint32_t)fx >> 8) & 255;
-				uint32_t sp;
-				if (all >> 24 == 255) {
-					/* all four opaque: plain interpolation per channel, first down the columns (two channels at once, and the
-					   right column is the next pixel's left one), then across: the same sum as of the four weights */
-					uint32_t leftRb = haveRb, leftG = haveG;
-					if (have != x0) {
-						leftRb = (p00 & 0xFF00FFu) * (256 - wy) + (p01 & 0xFF00FFu) * wy;
-						leftG = ((p00 >> 8) & 255) * (256 - wy) + ((p01 >> 8) & 255) * wy;
-					}
-					haveRb = (p10 & 0xFF00FFu) * (256 - wy) + (p11 & 0xFF00FFu) * wy;
-					haveG = ((p10 >> 8) & 255) * (256 - wy) + ((p11 >> 8) & 255) * wy;
-					have = x1;
-					uint32_t r = ((leftRb >> 16) * (256 - wx) + (haveRb >> 16) * wx) >> 16;
-					uint32_t g = (leftG * (256 - wx) + haveG * wx) >> 16;
-					uint32_t b = ((leftRb & 0xFFFF) * (256 - wx) + (haveRb & 0xFFFF) * wx) >> 16;
-					sp = 0xFF000000u | (r << 16) | (g << 8) | b;
-				} else {
-					/* interpolate with colours weighted by their alpha (premultiplied) */
-					uint32_t w00 = (256 - wx) * (256 - wy), w10 = wx * (256 - wy), w01 = (256 - wx) * wy, w11 = wx * wy; /* sum = 65536 */
-					uint32_t a00 = p00 >> 24, a10 = p10 >> 24, a01 = p01 >> 24, a11 = p11 >> 24;
-					uint32_t a00w = a00 * w00, a10w = a10 * w10, a01w = a01 * w01, a11w = a11 * w11;
-					uint32_t aw = (a00w + a10w + a01w + a11w) >> 8; /* alpha * 256 */
-					if (aw == 0) {
-						if (mode != BLEND_REPLACE) {
-							continue;
-						}
-						sp = 0;
-					} else {
-						uint32_t k00 = a00w >> 8, k10 = a10w >> 8, k01 = a01w >> 8, k11 = a11w >> 8;
-						uint32_t r, g, b;
-						if ((any ^ all) << 8 == 0 && k00 + k10 + k01 + k11 == aw) { /* one colour, only the alpha differs: an edge */
-							r = (p00 >> 16) & 255, g = (p00 >> 8) & 255, b = p00 & 255;
-						} else {
-							uint32_t inv = recip32_fast(aw);
-							r = div_by(((p00 >> 16) & 255) * k00 + ((p10 >> 16) & 255) * k10 + ((p01 >> 16) & 255) * k01 + ((p11 >> 16) & 255) * k11, aw, inv);
-							g = div_by(((p00 >> 8) & 255) * k00 + ((p10 >> 8) & 255) * k10 + ((p01 >> 8) & 255) * k01 + ((p11 >> 8) & 255) * k11, aw, inv);
-							b = div_by((p00 & 255) * k00 + (p10 & 255) * k10 + (p01 & 255) * k01 + (p11 & 255) * k11, aw, inv);
-						}
-						uint32_t a = aw >> 8;
-						sp = ((a > 255 ? 255 : a) << 24) | ((r > 255 ? 255 : r) << 16) | ((g > 255 ? 255 : g) << 8) | (b > 255 ? 255 : b);
-					}
-				}
-				if (over_) {
-					draw_over(&drow[x], sp, intoAlpha);
-					continue;
-				}
-				if (colorTransform) {
-					sp = ct_pixel(&ct, sp);
-				}
-				drow[x] = blend(mode, sp, drow[x], self->transparent);
-			}
+			(void)recip32_fast(2);
+			FlashParallel_split(smooth_rows, &job, 2);
+		} else {
+			smooth_rows(&job, 0, 2);
 		}
+		BitmapData_smoothLooked += job.looked[0] + job.looked[1];
 		free(fxs);
 		if (own != NULL) {
 			BitmapData_dispose(own);
@@ -2442,6 +2540,23 @@ static void BitmapData_draw_impl(BitmapData *self, const BitmapData *source, con
 			BitmapData_dispose(own);
 		}
 		return;
+	}
+	if (!smoothing && source->transparent && mode == BLEND_NORMAL && colorTransform == NULL && !source->gpuSurface && !source->gpuView &&
+		source->gpuAlias == NULL && (int64_t)source->width * source->height <= 2 * (int64_t)(c.x1 - c.x0) * (c.y1 - c.y0)) {
+		/* only where the picture has something: an empty pixel changes nothing. Naya's Quest turns 1,536 letters, each in a picture of
+		   16 times its size: 3.1 of the 3.9 s of its first frame (Azahar, 2026-12-30; T: @draw_turned_plain) */
+		Rectangle full = BitmapData_getColorBoundsRect(source, 0xFF000000u, 0, false);
+		if (full.width == 0) { /* nothing, or the one pixel at the origin, for which Flash gives nothing */
+			full = (Rectangle){0, 0, 1, 1};
+		}
+		const Number left = m.a * full.x + m.c * full.y + m.tx, top = m.b * full.x + m.d * full.y + m.ty;
+		const Number dx = m.a * full.width, dy = m.b * full.width, ex = m.c * full.height, ey = m.d * full.height;
+		const IRect part = clip((Rectangle){left + fmin(0, dx) + fmin(0, ex) - 1, top + fmin(0, dy) + fmin(0, ey) - 1, fabs(dx) + fabs(ex) + 3,
+			fabs(dy) + fabs(ey) + 3}, self->width, self->height);
+		c = (IRect){c.x0 > part.x0 ? c.x0 : part.x0, c.y0 > part.y0 ? c.y0 : part.y0, c.x1 < part.x1 ? c.x1 : part.x1, c.y1 < part.y1 ? c.y1 : part.y1};
+	}
+	if (!smoothing && c.x1 > c.x0 && c.y1 > c.y0) {
+		BitmapData_turnedLooked += (uint32_t)((c.x1 - c.x0) * (c.y1 - c.y0));
 	}
 	Number ia = inv.a, ib = inv.b, ic = inv.c, id = inv.d;
 	for (int32_t y = c.y0; y < c.y1; y++)
@@ -2558,12 +2673,20 @@ static bool embed_size_ok(uint32_t w, uint32_t h)
    worker thread: nothing of the collector, nothing shared. The same block back: not deflated, or not enough memory */
 uint8_t *Embed_unpackFile(uint8_t *file, size_t *size, void *work)
 {
+	EmbedUnpack info;
+	return Embed_unpackWith(file, size, work, malloc, &info);
+}
+
+uint8_t *Embed_unpackWith(uint8_t *file, size_t *size, void *work, void *(*take)(size_t), EmbedUnpack *info)
+{
+	*info = (EmbedUnpack){UNPACK_INVALID, 0};
 	uint32_t head[3], sizes[2];
 	if (*size < sizeof head) {
 		return file;
 	}
 	memcpy(head, file, sizeof head);
 	if ((head[0] & EMBED_DEFLATE) == 0) {
+		info->reason = UNPACK_PLAIN;
 		return file;
 	}
 	size_t at = 8;
@@ -2574,14 +2697,21 @@ uint8_t *Embed_unpackFile(uint8_t *file, size_t *size, void *work)
 		return file;
 	}
 	memcpy(sizes, file + at, sizeof sizes);
-	if (sizes[0] > *size - at - sizeof sizes || sizes[1] > ((size_t)1 << 21)) {
+	if (sizes[0] > *size - at - sizeof sizes) {
 		return file;
 	}
-	uint8_t *out = malloc(at + sizes[1]);
+	if (sizes[1] > ((size_t)1 << 21)) {
+		info->reason = UNPACK_LIMIT;
+		return file;
+	}
+	info->wanted = at + sizes[1];
+	uint8_t *out = take(info->wanted);
 	if (out == NULL) {
+		info->reason = UNPACK_NO_ROOM;
 		return file;
 	}
 	if (!as3_inflate_apart(work, file + at + sizeof sizes, sizes[0], out + at, sizes[1])) {
+		info->reason = UNPACK_DECODE;
 		free(out);
 		return file;
 	}
@@ -2589,6 +2719,7 @@ uint8_t *Embed_unpackFile(uint8_t *file, size_t *size, void *work)
 	head[0] &= ~EMBED_DEFLATE;
 	memcpy(out, head, sizeof head[0]);
 	free(file);
+	info->reason = UNPACK_DONE;
 	*size = at + sizes[1];
 	return out;
 }
@@ -2684,6 +2815,7 @@ static uint8_t *embed_rest(FILE *f, bool deflated, size_t *bytes)
 typedef struct EmbedImage {
 	char *name;
 	uint32_t width, height;
+	void *file; /* worker allocation containing either pixels or packed */
 	uint32_t *pixels; /* kept pixels, or NULL */
 	uint32_t *packed; /* a palette image kept packed (malloc), or NULL */
 	size_t packedBytes;
@@ -2692,8 +2824,26 @@ typedef struct EmbedImage {
 	uint8_t soon; /* SOON_ASKED, SOON_READY (Embed_soon), or 0 */
 	uint8_t reading; /* its file is being read, into `pixels` perhaps: they stay (embed_cache_drop) */
 	bool likely;
+#ifdef PORT_FRAME_TRACE
+	uint32_t imageTag, hintFrame, hintState;
+#endif
 	struct EmbedImage *next, *bucket;
 } EmbedImage;
+/* Keep the last transition even if it precedes the selected trace window.
+   Image tags correlate names within a build, never confer ownership. */
+/* Append only. Old captures use 5 for any dropped entry. */
+enum { HINT_ASKED = 1, HINT_LIKELY, HINT_SHOWN, HINT_SQUEEZE, HINT_DROPPED, HINT_REFUSED,
+	HINT_EXPIRED, HINT_STALE, HINT_SUPERSEDED, HINT_BUDGET, HINT_UNAVAILABLE, HINT_PEEK_FAILED, HINT_CACHE_MISS,
+	HINT_RENEWED_PENDING, HINT_RENEWED_READY, HINT_EXPIRED_PENDING, HINT_EXPIRED_READY };
+#ifdef PORT_FRAME_TRACE
+static void image_hint(EmbedImage *e, uint32_t state)
+{
+	e->hintFrame = Ft_main.frame + 1;
+	e->hintState = state;
+}
+#else
+#define image_hint(e, state) ((void)0)
+#endif
 static EmbedImage *embedImages;
 /* by name: a SWF's timeline names a thousand pictures and more, and each show looked through them all */
 #define EMBED_BUCKETS 512
@@ -2702,11 +2852,24 @@ static size_t embedCacheBytes;
 /* the pictures of Embed_soon, in their order, the likely ones last: asked for, or read and waiting for their show */
 enum { SOON = 192, SOON_ASKED = 1, SOON_READY = 2 };
 static EmbedImage *soonList[SOON];
-static uint32_t soonSince[SOON]; /* the call of Embed_readAhead that made it ready */
+static uint32_t soonSince[SOON]; /* last confirmation, including files still waiting for the worker */
+static uint32_t soonOldest; /* lower bound on imminent request dates, refreshed by expiry */
 static int soonCount;
-static uint32_t soonCalls;
 static size_t soonBytes;
 static bool embedCacheOff; /* memory ran out once: images are read again each time, not kept */
+
+uint32_t Embed_epoch, Embed_delivered;
+static void embed_release(EmbedImage *e)
+{
+	if (e->file) {
+		free(e->file);
+		e->file = NULL;
+	} else {
+		free(e->pixels);
+		free(e->packed);
+	}
+	e->packed = e->pixels = NULL;
+}
 
 /* as3_gc_squeeze_hook: memory ran out; the kept pixels go (they are read again from the file) */
 static void embed_cache_drop(void)
@@ -2715,14 +2878,12 @@ static void embed_cache_drop(void)
 		if (e->reading != 0) {
 			continue; /* (memory ran out in the middle of its own reading) */
 		}
-		free(e->pixels);
-		e->pixels = NULL;
-		free(e->packed);
-		e->packed = NULL;
+		embed_release(e);
 	}
 	embedCacheBytes = 0;
 	embedCacheOff = true;
 	for (int i = 0; i < soonCount; i++) {
+		image_hint(soonList[i], HINT_SQUEEZE);
 		soonList[i]->soon = 0;
 	}
 	soonCount = 0, soonBytes = 0;
@@ -2734,7 +2895,7 @@ void Flash_squeezeVideos(void)
 	as3_gc_squeeze_hook = embed_cache_drop;
 }
 
-static EmbedImage *embed_entry(const char *embedName)
+static EmbedImage *embed_lookup(const char *embedName, bool create)
 {
 	uint32_t hash = 2166136261u;
 	for (const char *c = embedName; *c != 0; c++) {
@@ -2746,6 +2907,9 @@ static EmbedImage *embed_entry(const char *embedName)
 			return e;
 		}
 	}
+	if (!create) {
+		return NULL;
+	}
 	EmbedImage *e = calloc(1, sizeof *e);
 	if (e == NULL) {
 		return NULL;
@@ -2755,12 +2919,20 @@ static EmbedImage *embed_entry(const char *embedName)
 		free(e);
 		return NULL;
 	}
+#ifdef PORT_FRAME_TRACE
+	e->imageTag = hash ? hash : 1;
+#endif
 	strcpy(e->name, embedName);
 	e->next = embedImages;
 	embedImages = e;
 	e->bucket = *bucket;
 	*bucket = e;
 	return e;
+}
+
+static EmbedImage *embed_entry(const char *embedName)
+{
+	return embed_lookup(embedName, true);
 }
 
 /* the time spent reading files of the game (pictures, fonts) and how many (flash.h Flash_fileUs) */
@@ -2778,22 +2950,32 @@ void Flash_fileDone(uint64_t since)
 	Flash_fileReads++;
 }
 
-static bool embed_read_file(const char *embedName, EmbedImage *e, uint32_t *(*pixelsFor)(EmbedImage *, void *), void *arg);
-static bool embed_read(const char *embedName, EmbedImage *e, uint32_t *(*pixelsFor)(EmbedImage *, void *), void *arg)
+static bool embed_read_file(const char *embedName, EmbedImage *e, uint32_t *(*pixelsFor)(EmbedImage *, void *), void *arg, bool readyOnly);
+static bool embed_read_mode(const char *embedName, EmbedImage *e, uint32_t *(*pixelsFor)(EmbedImage *, void *), void *arg, bool readyOnly)
 {
 	uint64_t t0 = Flash_fileClock();
 	e->reading++;
-	bool ok = embed_read_file(embedName, e, pixelsFor, arg);
+#ifdef PORT_FRAME_TRACE
+	uint32_t hint = e->hintFrame;
+#endif
+	FT_START(ftRead, FT_READ, e->imageTag, Embed_epoch, 0, 0x80000000u | (e->hintState << 1) | (pixelsFor != NULL));
+	bool ok = embed_read_file(embedName, e, pixelsFor, arg, readyOnly);
+	FT_STOP(ftRead, ok ? FT_OK : FT_FAILED, hint);
 	e->reading--;
 	Flash_fileDone(t0);
 	return ok;
+}
+
+static bool embed_read(const char *embedName, EmbedImage *e, uint32_t *(*pixelsFor)(EmbedImage *, void *), void *arg)
+{
+	return embed_read_mode(embedName, e, pixelsFor, arg, false);
 }
 
 /* A picture's file is opened to see what kind it is, and often again at once to read it that way: the second time takes the file
    the first one left (on the console each opening costs a millisecond, and what was read ahead is there only once) */
 static FILE *embedLeft;
 static char embedLeftPath[512];
-static FILE *embed_open(const char *path)
+static FILE *embed_open(const char *path, bool readyOnly)
 {
 	FILE *f = embedLeft;
 	embedLeft = NULL;
@@ -2804,7 +2986,7 @@ static FILE *embed_open(const char *path)
 		}
 		aheadClose(f);
 	}
-	return aheadOpen(path);
+	return readyOnly ? aheadOpenReady(path) : aheadOpen(path);
 }
 static void embed_leave(FILE *f, const char *path)
 {
@@ -2813,11 +2995,15 @@ static void embed_leave(FILE *f, const char *path)
 }
 
 /* opens the file and reads the size into e; px != NULL: also the pixels (n = width * height of them) */
-static bool embed_read_file(const char *embedName, EmbedImage *e, uint32_t *(*pixelsFor)(EmbedImage *, void *), void *arg)
+static bool embed_read_body(FILE *f, const char *path, const uint32_t header[2], EmbedImage *e, uint32_t *(*pixelsFor)(EmbedImage *, void *), void *arg);
+static bool embed_read_file(const char *embedName, EmbedImage *e, uint32_t *(*pixelsFor)(EmbedImage *, void *), void *arg, bool readyOnly)
 {
 	char path[512];
 	as3_embed_path(path, sizeof path, embedName, ".argb");
-	FILE *f = embed_open(path);
+	FILE *f = embed_open(path, readyOnly);
+	if (readyOnly && f == NULL) {
+		return false; /* a lost prediction is not evidence of a missing asset */
+	}
 	uint32_t header[2] = {0, 0};
 	if (f == NULL || fread(header, sizeof header, 1, f) != 1) {
 		if (f == NULL) {
@@ -2828,6 +3014,11 @@ static bool embed_read_file(const char *embedName, EmbedImage *e, uint32_t *(*pi
 		e->missing = true;
 		return false;
 	}
+	return embed_read_body(f, path, header, e, pixelsFor, arg);
+}
+
+static bool embed_read_body(FILE *f, const char *path, const uint32_t header[2], EmbedImage *e, uint32_t *(*pixelsFor)(EmbedImage *, void *), void *arg)
+{
 	bool rle = (header[0] & EMBED_RLE) != 0, palette = (header[0] & EMBED_PALETTE) != 0;
 	bool deflated = (header[0] & EMBED_DEFLATE) != 0;
 	if (!embed_size_ok(header[0] & EMBED_WIDTH, header[1])) {
@@ -2939,11 +3130,19 @@ static uint32_t *pixels_into(EmbedImage *e, void *arg)
 	return bd->width == (int32_t)e->width && bd->height == (int32_t)e->height ? pixels_to_replace(bd) : NULL;
 }
 
+/* Decide before opening the file. A refused cache read would discard
+   the ready stream and immediately reopen it for the live bitmap. */
+static bool can_cache_pixels(const EmbedImage *e)
+{
+	size_t bytes = (size_t)e->width * e->height * sizeof(uint32_t);
+	return !embedCacheOff && bytes <= EMBED_CACHE_ONE && embedCacheBytes + bytes <= Embed_cacheBytes;
+}
+
 static uint32_t *pixels_cache(EmbedImage *e, void *arg)
 {
 	(void)arg;
 	size_t bytes = (size_t)e->width * e->height * sizeof(uint32_t);
-	if (embedCacheOff || bytes > EMBED_CACHE_ONE || embedCacheBytes + bytes > Embed_cacheBytes) {
+	if (!can_cache_pixels(e)) {
 		return NULL;
 	}
 	as3_gc_squeeze_hook = embed_cache_drop;
@@ -2955,20 +3154,31 @@ static uint32_t *pixels_cache(EmbedImage *e, void *arg)
 }
 
 /* reads a palette image's packed block ([colours][the colours][a byte a pixel], flash.h) into `into` (bytes
-   of it), or into a malloc block when into == NULL; e gets its size. NULL: not a palette image */
-static uint32_t *embed_read_packed_file(const char *embedName, EmbedImage *e, uint32_t *into, size_t intoBytes);
-static uint32_t *embed_read_packed(const char *embedName, EmbedImage *e, uint32_t *into, size_t intoBytes)
+   of it), or into a malloc block when into == NULL; e gets its size. Only a cold draw supplies raw, to
+   take a non-palette picture immediately when there is no space in the image cache. */
+static uint32_t *embed_read_packed_file(const char *embedName, EmbedImage *e, uint32_t *into, size_t intoBytes, BitmapData **raw, bool readyOnly);
+static uint32_t *embed_read_packed_mode(const char *embedName, EmbedImage *e, uint32_t *into, size_t intoBytes, BitmapData **raw, bool readyOnly)
 {
 	uint64_t t0 = Flash_fileClock();
-	uint32_t *block = embed_read_packed_file(embedName, e, into, intoBytes);
+#ifdef PORT_FRAME_TRACE
+	uint32_t hint = e->hintFrame;
+#endif
+	FT_START(ftPacked, FT_PACKED, e->imageTag, Embed_epoch, intoBytes, 0x80000000u | (e->hintState << 1) | (into != NULL));
+	uint32_t *block = embed_read_packed_file(embedName, e, into, intoBytes, raw, readyOnly);
+	FT_STOP(ftPacked, block || (raw && *raw) ? FT_OK : FT_UNKNOWN, hint);
 	Flash_fileDone(t0);
 	return block;
 }
-static uint32_t *embed_read_packed_file(const char *embedName, EmbedImage *e, uint32_t *into, size_t intoBytes)
+static uint32_t *embed_read_packed(const char *embedName, EmbedImage *e, uint32_t *into, size_t intoBytes, BitmapData **raw)
+{
+	return embed_read_packed_mode(embedName, e, into, intoBytes, raw, false);
+}
+
+static uint32_t *embed_read_packed_file(const char *embedName, EmbedImage *e, uint32_t *into, size_t intoBytes, BitmapData **raw, bool readyOnly)
 {
 	char path[512];
 	as3_embed_path(path, sizeof path, embedName, ".argb");
-	FILE *f = embed_open(path);
+	FILE *f = embed_open(path, readyOnly);
 	uint32_t header[3] = {0, 0, 0};
 	if (f == NULL || fread(header, sizeof(uint32_t), 2, f) != 2) {
 		if (f != NULL) {
@@ -2987,6 +3197,15 @@ static uint32_t *embed_read_packed_file(const char *embedName, EmbedImage *e, ui
 	bool deflated = (header[0] & EMBED_DEFLATE) != 0;
 	bool squares = (header[0] & EMBED_SQUARES) == EMBED_SQUARES;
 	size_t n = (size_t)e->width * e->height;
+	/* A cold draw can discover a non-palette image here. If the cache
+	   cannot take it, decode straight from the current stream position.
+	   Seeking back to probe the header again can refill the SD buffer. */
+	if (!e->palette && raw != NULL && !can_cache_pixels(e)) {
+		e->reading++;
+		embed_read_body(f, path, header, e, pixels_new_bitmap, raw);
+		e->reading--;
+		return NULL;
+	}
 	if (!e->palette || fread(&header[2], sizeof(uint32_t), 1, f) != 1 || header[2] > (squares ? n : 256)) {
 		e->palette = false;
 		embed_leave(f, path);
@@ -3065,6 +3284,69 @@ static size_t soon_bytes(const EmbedImage *e)
 	return e->packed != NULL ? e->packedBytes : (size_t)e->width * e->height * sizeof(uint32_t);
 }
 
+/* The file worker has already inflated this image. Its payload is in
+   the exact memory layout used by BitmapData, apart from its header.
+   Validate before taking ownership. No calls into the allocator here. */
+bool Embed_accept(const char *name, void *data, size_t bytes)
+{
+	if (!data || !name || bytes < 12 || bytes > 4 * EMBED_CACHE_ONE + 12) {
+		return false;
+	}
+	uint32_t *p = data;
+	const uint32_t w = p[0] & EMBED_WIDTH, h = p[1], count = p[2];
+	const bool palette = (p[0] & EMBED_PALETTE) != 0, squares = (p[0] & EMBED_RLE) != 0;
+	if (!embed_size_ok(w, h) || (p[0] & EMBED_DEFLATE) || (squares && !palette)) {
+		return false;
+	}
+	size_t n = (size_t)w * h;
+	if (palette && (count == 0 || count > (squares ? n : 256))) {
+		return false;
+	}
+	size_t need = squares ? squares_bytes(w, h, count) : palette ? (1 + count) * 4 + n : n * 4;
+	if (need > 4 * EMBED_CACHE_ONE || bytes != need + (squares ? 12 : 8) ||
+		(squares && (p[3] != (PACKED_SQUARES | count) || p[4] != w || p[5] != h))) {
+		return false;
+	}
+	for (int i = 0; i < soonCount; i++) {
+		EmbedImage *e = soonList[i];
+		if (e->soon != SOON_ASKED || e->pixels || e->packed || strcmp(name, e->name) != 0) {
+			continue;
+		}
+		e->width = w, e->height = h, e->sized = true;
+		e->palette = palette, e->opaque = (p[0] & EMBED_OPAQUE) != 0;
+		e->file = data;
+		if (palette) {
+			e->packed = p + (squares ? 3 : 2);
+			e->packedBytes = need;
+		} else {
+			e->pixels = p + 2;
+		}
+		e->soon = SOON_READY;
+		soonBytes += need;
+		as3_gc_squeeze_hook = embed_cache_drop;
+		return true;
+	}
+	return false;
+}
+
+bool Embed_pending(int index, BitmapData *view)
+{
+	if (index < 0 || index >= soonCount || soonList[index]->likely) {
+		return false;
+	}
+	EmbedImage *e = soonList[index];
+	if (e->soon != SOON_READY) {
+		return false;
+	}
+	memset(view, 0, sizeof *view);
+	view->width = (int32_t)e->width, view->height = (int32_t)e->height;
+	view->transparent = !e->opaque;
+	view->embedName = e->name;
+	view->pixels = e->pixels;
+	view->packed = e->packed;
+	return true;
+}
+
 static uint32_t *pixels_soon(EmbedImage *e, void *arg)
 {
 	(void)arg;
@@ -3073,15 +3355,14 @@ static uint32_t *pixels_soon(EmbedImage *e, void *arg)
 }
 
 /* place i of the list goes (its block too, if it was not taken) */
-static void soon_drop(int i)
+static void soon_drop(int i, uint32_t reason)
 {
 	EmbedImage *e = soonList[i];
+	(void)reason;
+	image_hint(e, reason);
 	if (e->soon == SOON_READY) {
 		soonBytes -= soon_bytes(e);
-		free(e->packed);
-		e->packed = NULL;
-		free(e->pixels);
-		e->pixels = NULL;
+		embed_release(e);
 	}
 	e->soon = 0;
 	soonCount--;
@@ -3093,7 +3374,7 @@ static void soon_shown(EmbedImage *e)
 {
 	for (int i = 0; e->soon != 0 && i < soonCount; i++) {
 		if (soonList[i] == e) {
-			soon_drop(i);
+			soon_drop(i, HINT_SHOWN);
 			return;
 		}
 	}
@@ -3124,7 +3405,14 @@ static BitmapData *embed_packed(const char *embedName, EmbedImage *e)
 	}
 	uint32_t *fresh = NULL; /* read now (malloc), not kept: copied into the bitmap, then freed */
 	if (e->packed == NULL && !e->sized) {
-		fresh = embed_read_packed(embedName, e, NULL, 0); /* the first time: its size and kind */
+		BitmapData *raw = NULL;
+		fresh = embed_read_packed(embedName, e, NULL, 0, &raw);
+		if (raw != NULL) {
+			raw->embedName = e->name;
+			raw->embedGen = raw->gen;
+			soon_shown(e);
+			return raw;
+		}
 		if (fresh == NULL && !(e->sized && e->palette)) {
 			return NULL; /* (a large palette image: only its size is known now) */
 		}
@@ -3132,7 +3420,7 @@ static BitmapData *embed_packed(const char *embedName, EmbedImage *e)
 	if (e->packed == NULL && !embedCacheOff && e->packedBytes <= EMBED_CACHE_ONE &&
 		embedCacheBytes + e->packedBytes <= Embed_cacheBytes) {
 		if (fresh == NULL) {
-			fresh = embed_read_packed(embedName, e, NULL, 0);
+			fresh = embed_read_packed(embedName, e, NULL, 0, NULL);
 		}
 		if (fresh != NULL) {
 			as3_gc_squeeze_hook = embed_cache_drop;
@@ -3147,7 +3435,7 @@ static BitmapData *embed_packed(const char *embedName, EmbedImage *e)
 		memcpy(copy, fresh, e->packedBytes);
 	} else if (e->packed != NULL) { /* making bd may have run out of memory and dropped the kept block */
 		memcpy(copy, e->packed, e->packedBytes);
-	} else if (embed_read_packed(embedName, e, copy, e->packedBytes) == NULL) {
+	} else if (embed_read_packed(embedName, e, copy, e->packedBytes, NULL) == NULL) {
 		return NULL;
 	}
 	free(fresh);
@@ -3173,7 +3461,7 @@ BitmapData *Embed_bitmapData(const char *embedName)
 	if (packed != NULL) {
 		return packed;
 	}
-	if (e->pixels == NULL && e->sized && (size_t)e->width * e->height * 4u <= EMBED_CACHE_ONE) {
+	if (e->pixels == NULL && e->sized && can_cache_pixels(e)) {
 		embed_read(embedName, e, pixels_cache, NULL); /* the second time: kept from now on */
 	}
 	if (e->pixels != NULL) {
@@ -3198,6 +3486,7 @@ BitmapData *Embed_bitmapData(const char *embedName)
 	}
 	bd->embedName = e->name;
 	bd->embedGen = bd->gen;
+	soon_shown(e);
 	return bd;
 }
 
@@ -3280,13 +3569,64 @@ void Embed_ahead(const char *embedName)
 	}
 }
 
+uint32_t NativePicture_hintStamp(uint32_t previous, uint32_t evictions)
+{
+	/* One tick per recorded frame. A display eviction advances past the
+	   entire coalescing window even within a frame. Reserve zero for an
+	   unseen character. At wrap, err toward one earlier notification. */
+	enum { SLACK = 64 - 50 }; /* soon_expire pressure age minus SwfClip.AHEAD */
+	uint32_t stamp = Gpu_frameNo + evictions * (SLACK + 2u);
+	if (previous && stamp - previous <= SLACK) {
+		return 0;
+	}
+	return stamp ? stamp : UINT32_MAX;
+}
+
+bool NativePicture_visibleAhead(void)
+{
+#ifdef PORT_VISIBLE_AHEAD
+	return aheadRunning();
+#else
+	return false;
+#endif
+}
+
+void NativePicture_promote(const char *name)
+{
+	if (NativePicture_visibleAhead()) {
+		char path[512];
+		as3_embed_path(path, sizeof path, name, ".argb");
+		aheadPromote(path);
+	}
+}
+
+static void soon_confirm(EmbedImage *e)
+{
+	bool likely = e->likely;
+	for (int i = likely ? soonCount - 1 : 0; i >= 0 && i < soonCount && soonList[i]->likely == likely;
+			i += likely ? -1 : 1) {
+		if (soonList[i] == e) {
+			soonSince[i] = Gpu_frameNo;
+			image_hint(e, likely ? HINT_LIKELY :
+				(e->soon == SOON_READY ? HINT_RENEWED_READY : HINT_RENEWED_PENDING));
+			break;
+		}
+	}
+}
+
 void Embed_now(const char *embedName)
 {
-	if (!aheadRunning()) {
+	bool worker = aheadRunning();
+	if (!worker && !soonCount) {
 		return;
 	}
-	EmbedImage *e = embed_entry(embedName);
-	if (e == NULL || e->missing || e->pixels != NULL || e->packed != NULL || (as3_gc_enabled && embed_live(e) != NULL)) {
+	EmbedImage *e = embed_lookup(embedName, worker);
+	/* First visible use can occur well after placement. Confirm before the ready-buffer and worker early returns.
+	   A grid also reports optional tiles here. Do not promote those. */
+	if (e && e->soon && !e->likely) {
+		soon_confirm(e);
+	}
+	if (!worker || e == NULL || e->missing || e->pixels != NULL || e->packed != NULL || (as3_gc_enabled && embed_live(e) != NULL)) {
 		return;
 	}
 	char path[512];
@@ -3315,50 +3655,103 @@ static int soon_likely(void)
 	return i;
 }
 
+/* A skipped scene can fill even the unread part of the queue. Allow a
+   little more than the timeline's 50 frames before reclaiming slots. */
+static void soon_expire(uint32_t age)
+{
+	/* Renewing the first entry does not move it. A later entry can now
+	   be older. Track the next idle sweep here, without polling every slot
+	   on every frame. Removal or renewal may cause an early sweep only. */
+	soonOldest = Gpu_frameNo;
+	for (int i = soonCount - 1; i >= 0; i--) {
+		if (soonList[i]->likely) {
+			continue;
+		}
+		uint32_t elapsed = Gpu_frameNo - soonSince[i];
+		if (elapsed > age) {
+			soon_drop(i, soonList[i]->soon == SOON_READY ? HINT_EXPIRED_READY : HINT_EXPIRED_PENDING);
+		} else if (elapsed > Gpu_frameNo - soonOldest) {
+			soonOldest = soonSince[i];
+		}
+	}
+}
+
 void Embed_soon(const char *embedName, bool likely)
 {
-	EmbedImage *e = embedCacheOff || !BitmapData_packing ? NULL : embed_entry(embedName);
+	/* A squeeze disables long-lived copies. Short-lived timeline requests
+	   can still be queued: soon_read checks headroom before loading. */
+	EmbedImage *e = !BitmapData_packing || (embedCacheOff && as3_gc_free_kb == NULL) ? NULL : embed_entry(embedName);
+	if (e != NULL && e->soon && e->likely == likely) {
+		/* Keep the original queue position and buffer. A fresh imminent
+		   placement can renew a waiting or ready page. A guess cannot
+		   extend an imminent request or retain a speculative ready page. */
+		if (!likely || e->soon == SOON_ASKED) {
+			soon_confirm(e);
+		}
+		return;
+	}
 	if (e != NULL && e->soon != 0 && e->likely && !likely) { /* it comes now */
 		int i = soon_likely(), k = i;
 		while (soonList[k] != e) {
 			k++;
 		}
-		uint32_t since = soonSince[k];
 		memmove(&soonList[i + 1], &soonList[i], (size_t)(k - i) * sizeof *soonList);
 		memmove(&soonSince[i + 1], &soonSince[i], (size_t)(k - i) * sizeof *soonSince);
-		soonList[i] = e, soonSince[i] = since, e->likely = false;
+		image_hint(e, HINT_ASKED);
+		soonList[i] = e, soonSince[i] = Gpu_frameNo, e->likely = false;
 		return;
 	}
 	if (e == NULL || e->soon != 0 || e->missing || e->pixels != NULL || e->packed != NULL ||
 		(as3_gc_enabled && embed_live(e) != NULL)) {
 		return;
 	}
+	if (soonCount == SOON) {
+		/* Reclaim only abandoned, unread guesses here. Ready data still
+		   belongs to its consumer. The worker has its own expiry policy. */
+		for (int k = soonCount - 1; k >= 0 && soonList[k]->likely; k--) {
+			if (soonList[k]->soon == SOON_ASKED && Gpu_frameNo - soonSince[k] > 64) {
+				soon_drop(k, HINT_STALE);
+			}
+		}
+		if (!likely) {
+			soon_expire(64);
+		}
+	}
 	int i = likely ? soonCount : soon_likely();
 	if (soonCount == SOON) {
 		if (i == soonCount) {
+			image_hint(e, HINT_REFUSED);
 			return;
 		}
-		soon_drop(soonCount - 1);
+		soon_drop(soonCount - 1, HINT_SUPERSEDED);
 	}
 	memmove(&soonList[i + 1], &soonList[i], (size_t)(soonCount - i) * sizeof *soonList);
 	memmove(&soonSince[i + 1], &soonSince[i], (size_t)(soonCount - i) * sizeof *soonSince);
+	image_hint(e, likely ? HINT_LIKELY : HINT_ASKED);
+	if (soonCount == 0) {
+		soonOldest = Gpu_frameNo;
+	}
 	e->soon = SOON_ASKED, e->likely = likely;
-	soonList[i] = e;
+	soonList[i] = e, soonSince[i] = Gpu_frameNo;
 	soonCount++;
 }
 
 /* the next picture of Embed_soon that is not read yet. True: one was read */
-static bool soon_read(void)
+static bool soon_read(bool readyOnly)
 {
-	/* a picture that never came (the film was left) goes after LONG frames with time to spare, after SHORT when its room is
-	   needed; till then the next ones wait. A small console's cache is small, but these are used up at once */
-	enum { LONG = 3600, SHORT = 240, FILES = 6 };
+	enum { FILES = 6 };
 	/* a painted room is 5 MB and more (Lume): up to a quarter of what is free now */
 	size_t most = (size_t)16 << 20, room = as3_gc_free_kb != NULL ? (size_t)as3_gc_free_kb() * 256 + soonBytes / 4 : Embed_cacheBytes;
+	if (embedCacheOff) {
+		/* After a squeeze leave 8 MiB free and spend at most a quarter
+		   of the excess on the next scene. Keep the permanent cache off. */
+		const size_t reserve = ((size_t)8 << 20) / 4;
+		room = room > reserve ? room - reserve : 0;
+		most = (size_t)2 << 20;
+	}
 	room = room < most ? room : most;
-	soonCalls++;
-	while (soonCount > 0 && soonList[0]->soon == SOON_READY && !soonList[0]->likely && soonCalls - soonSince[0] > (soonBytes >= room ? SHORT : LONG)) {
-		soon_drop(0);
+	if (soonBytes >= room || Gpu_frameNo - soonOldest > 3600) {
+		soon_expire(soonBytes >= room ? 64 : 3600);
 	}
 	int next = 0;
 	while (next < soonCount && soonList[next]->soon == SOON_READY) {
@@ -3367,31 +3760,47 @@ static bool soon_read(void)
 	/* no room: the likely ones that were read go, the last first, for one that comes now (or for the game) */
 	for (int i = soonCount - 1; i >= 0 && soonBytes >= room && soonList[i]->likely && (soonBytes > room + EMBED_CACHE_ONE * 4 || (next < soonCount && !soonList[next]->likely)); i--) {
 		if (soonList[i]->soon == SOON_READY) {
-			soon_drop(i);
+			soon_drop(i, HINT_BUDGET);
 		}
 	}
-	if (soonBytes >= room) {
-		return false;
-	}
-	if (aheadRunning()) { /* the worker reads the files of the next few */
+	/* Keep the worker busy even when there is no room for a second
+	   cache. Its independent byte limit still applies. */
+	if (!readyOnly && aheadRunning()) { /* the worker reads the files of the next few */
 		for (int i = next, asked = 0; i < soonCount && asked < FILES; i++, asked++) {
 			char path[512];
+			if (soonList[i]->soon != SOON_ASKED || (soonBytes >= room && soonList[i]->likely)) {
+				continue;
+			}
 			as3_embed_path(path, sizeof path, soonList[i]->name, ".argb");
-			aheadWant(path, LOAD_NOW);
+			aheadWant(path, soonList[i]->likely ? LOAD_SOON : LOAD_NOW);
 		}
 	}
-	if (next == soonCount) {
+	if (next >= soonCount || soonBytes >= room) {
 		return false;
 	}
 	EmbedImage *e = soonList[next];
 	char path[512];
 	as3_embed_path(path, sizeof path, e->name, ".argb");
-	if (aheadRunning() && !aheadSettled(path)) {
+	if (aheadRunning() && !aheadReady(path)) {
+		/* A refused or expired request must not turn an idle poll into a
+		   blocking read. The normal bitmap loader can still read it. */
+		if (!readyOnly && aheadSettled(path)) {
+			soon_drop(next, HINT_UNAVAILABLE);
+			return true;
+		}
 		return false;
 	}
 	if (e->packed == NULL && e->pixels == NULL) { /* (else it was read by itself in the meantime) */
+		if (aheadRunning() && aheadOffer(path, e->name)) {
+			Embed_delivered++;
+			return true;
+		}
 		uint32_t word = 0;
 		if (!aheadPeek(path, &word, sizeof word)) {
+			if (aheadRunning()) {
+				soon_drop(next, HINT_PEEK_FAILED);
+				return true;
+			}
 			FILE *f = fopen(path, "rb");
 			if (f != NULL && fread(&word, sizeof word, 1, f) != 1) {
 				word = 0;
@@ -3402,27 +3811,43 @@ static bool soon_read(void)
 		}
 		as3_gc_squeeze_hook = embed_cache_drop;
 		if (word & EMBED_PALETTE) {
-			e->packed = embed_read_packed(e->name, e, NULL, 0);
+			e->packed = embed_read_packed_mode(e->name, e, NULL, 0, NULL, aheadRunning());
 		} else if (word != 0) {
-			embed_read(e->name, e, pixels_soon, NULL);
+			embed_read_mode(e->name, e, pixels_soon, NULL, aheadRunning());
 		}
 		if (next >= soonCount || soonList[next] != e) {
 			return true; /* memory ran out: the list went (embed_cache_drop); what was read is kept as any other */
 		}
 		if (e->packed != NULL || e->pixels != NULL) {
 			e->soon = SOON_READY;
-			soonSince[next] = soonCalls;
 			soonBytes += soon_bytes(e);
 			return true;
 		}
 	}
-	soon_drop(next);
+	soon_drop(next, HINT_CACHE_MISS);
 	return true;
+}
+
+/* A ready raw stream is consumable once. Check the half-cache bound
+   after reading its header without opening it again for the pixels. */
+static uint32_t *pixels_idle(EmbedImage *e, void *arg)
+{
+	size_t bytes = (size_t)e->width * e->height * sizeof(uint32_t);
+	return embedCacheBytes + bytes <= Embed_cacheBytes / 2 ? pixels_cache(e, arg) : NULL;
 }
 
 bool Embed_readAhead(void)
 {
-	if (soonCount > 0 && soon_read()) {
+	if (soonCount > 0 && soon_read(false)) {
+		/* Several small files can be ready together at a scene cut.
+		   Drain a bounded batch without starting extra synchronous reads. */
+		if (aheadRunning()) {
+			for (int i = 1; i < 6 && soonCount > 0; i++) {
+				if (!soon_read(true)) {
+					break;
+				}
+			}
+		}
 		return true;
 	}
 	while (aheadNext < aheadCount) {
@@ -3436,17 +3861,21 @@ bool Embed_readAhead(void)
 		if (e == NULL || e->missing || e->pixels != NULL || e->packed != NULL) {
 			continue;
 		}
-		if (aheadRunning()) { /* the workers read it: leave it for a frame when it is ready */
+		const bool readyOnly = aheadRunning();
+		if (readyOnly) { /* the workers read it: leave it for a frame when it is ready */
 			char path[512];
 			as3_embed_path(path, sizeof path, name, ".argb");
 			if (!aheadSettled(path)) {
 				aheadNext--;
 				return false;
 			}
+			if (!aheadReady(path)) {
+				return false; /* expired, refused or failed. Demand can retry. */
+			}
 		}
 		/* as Embed_bitmapData keeps it: a palette image packed, another one as its pixels */
 		if (BitmapData_packing && !(e->sized && !e->palette)) {
-			uint32_t *fresh = embed_read_packed(name, e, NULL, 0);
+			uint32_t *fresh = embed_read_packed_mode(name, e, NULL, 0, NULL, readyOnly);
 			if (fresh != NULL) {
 				if (e->packedBytes <= EMBED_CACHE_ONE && embedCacheBytes + e->packedBytes <= Embed_cacheBytes / 2) {
 					as3_gc_squeeze_hook = embed_cache_drop;
@@ -3462,11 +3891,14 @@ bool Embed_readAhead(void)
 			}
 		}
 		if (!e->sized) {
+			if (readyOnly) {
+				return embed_read_mode(name, e, pixels_idle, NULL, true);
+			}
 			embed_read(name, e, NULL, NULL);
 		}
 		if (e->sized && !e->missing && (size_t)e->width * e->height * 4u <= EMBED_CACHE_ONE &&
 			embedCacheBytes + (size_t)e->width * e->height * 4u <= Embed_cacheBytes / 2) {
-			embed_read(name, e, pixels_cache, NULL);
+			embed_read_mode(name, e, pixels_cache, NULL, readyOnly);
 		}
 		return true;
 	}
@@ -4414,7 +4846,30 @@ void BitmapData_copyPixels(BitmapData *self, const BitmapData *source, Rectangle
 		Embed_back((BitmapData *)source);
 	}
 	const bool own = source->gpuAlias == NULL; /* a copy of a surface has only old pixels to look at (@draw_orders) */
-	if (own && (copy_as_view(self, source, sourceRect, destPoint, mergeAlpha) ||
+	/* A large buffer painted pixel by pixel, copied for display and then cleared
+	   (Waterlollies). A view forces a copy on clear. Promoting only the destination
+	   makes Gpu_sourceWritten take a full snapshot instead. Keep the two CPU
+	   buffers for copy_changed while those pixel writes continue. */
+	/* After a pair ran out of video memory the displayed member can qualify
+	   for a surface again on its own. If the source is still CPU-only, the
+	   next clear would snapshot the entire source (1.3 MB every frame,
+	   Waterlollies, Azahar 64 MB, 2026-12-26). Keep repeated full copies on
+	   the CPU together until either the source or the way it is drawn changes. */
+	const bool cpuPair = self->gpuLostTimes > 0 && source->gpuNoAuto && source->backTimes > 0 &&
+		source->pixels != NULL && self->pixels != NULL && self->copyFrom == source->serial && source->serial != 0;
+	const bool pixelCopy = own && Gpu_recording && Gpu_autoSurfaces && (source->pixelFrame == Gpu_frameNo || cpuPair) &&
+		!source->gpuSurface && !self->gpuSurface && !self->gpuView && self != Gpu_screen && self != source &&
+		!mergeAlpha && destPoint.x == 0 && destPoint.y == 0 && sourceRect.x == 0 && sourceRect.y == 0 &&
+		sourceRect.width == self->width && sourceRect.height == self->height &&
+		self->width == source->width && self->height == source->height && (int64_t)self->width * self->height >= 65536;
+	if (pixelCopy) {
+		self->shownChanged = 0;
+		if (source->pixelFrame == Gpu_frameNo) {
+			self->backQuiet = 0;
+		}
+		self->gpuRoomWait = false;
+	}
+	if (own && !pixelCopy && (copy_as_view(self, source, sourceRect, destPoint, mergeAlpha) ||
 		copy_as_stamp(self, source, sourceRect, destPoint, mergeAlpha))) {
 		return;
 	}
@@ -4525,9 +4980,20 @@ void BitmapData_copyPixels(BitmapData *self, const BitmapData *source, Rectangle
 		/* the very same copy again, neither bitmap changed since: the pixels would be the same. Flixel
 		   copies a sprite's frame into framePixels every frame (calcFrame); the new gen made the 3DS hash
 		   (or upload) the texture again at every draw: 10 % of Level Up!'s frame (2026-11-21) */
-		if (self->copyFrom == source->serial && source->serial != 0 && self->copyFromGen == source->gen && self->copyGen == self->gen &&
+		if (self->copyFrom == source->serial && source->serial != 0 && self->copyGen == self->gen &&
 			memcmp(self->copyKey, key, sizeof key) == 0) {
-			return;
+			if (self->copyFromGen == source->gen) {
+				return;
+			}
+			/* Same full-size pixel buffer, same destination contents. Its last
+			   clear and the new dots are both in the box. A missing generation
+			   (or another reader having consumed the box) means a full copy. */
+			int32_t box[4];
+			if (pixelCopy && BitmapData_changedSince(source, self->copyFromGen, box) &&
+				box[2] > box[0] && box[3] > box[1]) {
+				sourceRect = Rectangle_new(box[0], box[1], box[2] - box[0], box[3] - box[1]);
+				destPoint = Point_new(box[0], box[1]);
+			}
 		}
 	} else {
 		BITMAP_SETTLE(self);
@@ -4541,6 +5007,9 @@ void BitmapData_copyPixels(BitmapData *self, const BitmapData *source, Rectangle
 		self->copyFromGen = source->gen;
 		self->copyGen = self->gen;
 		memcpy(self->copyKey, key, sizeof key);
+		if (pixelCopy && source->gpu == NULL && source->gpuHalf == NULL) {
+			BitmapData_boxSeen((BitmapData *)source); /* start tracking the next copy */
+		}
 	} else {
 		self->copyFrom = 0;
 	}
@@ -5416,12 +5885,24 @@ void Embed_back(BitmapData *bd)
 	uint32_t gen = bd->gen;
 	if (e != NULL && BitmapData_packing && e->palette && e->packedBytes != 0) {
 		uint32_t *block = as3_alloc_atomic(e->packedBytes);
-		if (embed_read_packed(e->name, e, block, e->packedBytes) != NULL) {
+		/* A texture can outlive its CPU copy. Check the file cache after
+		   allocating, since a squeeze during allocation can empty it. */
+		if (e->packed != NULL) {
+			memcpy(block, e->packed, e->packedBytes);
+			as3_store_ptr((void **)&bd->packed, block);
+			soon_shown(e);
+		} else if (embed_read_packed(e->name, e, block, e->packedBytes, NULL) != NULL) {
 			as3_store_ptr((void **)&bd->packed, block);
 		}
 	}
 	if (e != NULL && bd->packed == NULL) {
-		embed_read(e->name, e, pixels_into, bd);
+		uint32_t *dst = e->pixels != NULL ? pixels_into(e, bd) : NULL;
+		if (dst != NULL && e->pixels != NULL) {
+			memcpy(dst, e->pixels, (size_t)e->width * e->height * sizeof *dst);
+			soon_shown(e);
+		} else {
+			embed_read(e->name, e, pixels_into, bd);
+		}
 	}
 	bd->gen = bd->embedGen = gen; /* the same picture: its texture is still right */
 }
@@ -5527,11 +6008,11 @@ uint32_t Embed_kept(void)
 
 void Embed_forget(void)
 {
+	Embed_epoch++;
 	/* a bitmap made from a kept image has its own copy of the pixels (embed_packed, Embed_bitmapData): no one points into these */
 	for (EmbedImage *e = embedImages, *next; e != NULL; e = next) {
 		next = e->next;
-		free(e->pixels);
-		free(e->packed);
+		embed_release(e);
 		free(e->name);
 		free(e);
 	}
@@ -5623,6 +6104,9 @@ static inline bool bounds_counts(const BoundsAsk *q, uint32_t p)
 static inline uint32_t bounds_eight(const BoundsAsk *q, const uint32_t *p)
 {
 	const uint32_t A = q->always, M = q->mask, C = q->color;
+	if (C == 0) { /* Empty alpha: test the mask once for the entire group. */
+		return ((p[0] | p[1] | p[2] | p[3] | p[4] | p[5] | p[6] | p[7]) | A) & M;
+	}
 	return (((p[0] | A) & M) ^ C) | (((p[1] | A) & M) ^ C) | (((p[2] | A) & M) ^ C) | (((p[3] | A) & M) ^ C) |
 		(((p[4] | A) & M) ^ C) | (((p[5] | A) & M) ^ C) | (((p[6] | A) & M) ^ C) | (((p[7] | A) & M) ^ C);
 }
@@ -6215,12 +6699,39 @@ Any Flash_embed_object(const char *embedName)
 			return s;
 		}
 		/* an embedded SWF whose symbol the asset step packed as a picture (port.py
-		   extract_swf_symbol): the Sprite the AS3 code casts it to */
-		if (dot != NULL && (!strcmp(dot, ".swf") || !strcmp(dot, ".SWF")) && Embed_exists(embedName)) {
+		   extract_swf_symbol): "path.swf" or "path.swf#Symbol" -> the Sprite the AS3 code casts it to */
+		const char *hash = strchr(embedName, '#');
+		char symBuf[512];
+		const char *picName = NULL;
+		if (hash != NULL) {
+			size_t baseLen = (size_t)(hash - embedName);
+			size_t symLen = strlen(hash + 1);
+			if (baseLen >= 4 && (!strncmp(embedName + baseLen - 4, ".swf", 4) || !strncmp(embedName + baseLen - 4, ".SWF", 4))) {
+				if (baseLen + 2 + symLen < sizeof symBuf) {
+					memcpy(symBuf, embedName, baseLen);
+					symBuf[baseLen] = '_';
+					symBuf[baseLen + 1] = '_';
+					memcpy(symBuf + baseLen + 2, hash + 1, symLen + 1);
+					if (Embed_exists(symBuf)) {
+						picName = symBuf;
+					}
+				}
+				if (picName == NULL && baseLen < sizeof symBuf) {
+					memcpy(symBuf, embedName, baseLen);
+					symBuf[baseLen] = '\0';
+					if (Embed_exists(symBuf)) {
+						picName = symBuf;
+					}
+				}
+			}
+		} else if (dot != NULL && (!strcmp(dot, ".swf") || !strcmp(dot, ".SWF")) && Embed_exists(embedName)) {
+			picName = embedName;
+		}
+		if (picName != NULL) {
 			const As3Class *sprite = as3_class_named("Sprite");
 			const As3Class *bitmap = as3_class_named("Bitmap");
 			if (sprite != NULL && bitmap != NULL) {
-				Any picture = as3_newv(bitmap, 1, (Any[]){any_raw(Embed_bitmapData(embedName))});
+				Any picture = as3_newv(bitmap, 1, (Any[]){any_raw(Embed_bitmapData(picName))});
 				Any container = as3_newv(sprite, 0, NULL);
 				dyn_callv(container, "addChild", 1, (Any[]){picture});
 				return container;

@@ -615,6 +615,7 @@ static const As3MethodInfo *find_method(const As3Class *klass, const char *name,
 static Any callv_this(Any f, Any thisArg, int argc, const Any *argv);
 
 Any (*as3_dict_to_primitive)(Any object, int hint) = NULL;
+bool (*as3_dict_call)(Any function, Any thisArg, int argc, const Any *argv, Any *out) = NULL;
 Any (*as3_saved_form)(Any value) = NULL;
 
 Any NativeFile_savedForm(Any value)
@@ -1663,12 +1664,27 @@ int32_t as3_str_localeCompare(const char *s, const char *other)
 	}
 }
 
-int32_t as3_str_indexOf(const char *s, const char *what, int32_t from)
+static int32_t str_index_clamp(Number v, int32_t onNan)
+{
+	if (isnan(v)) {
+		return onNan;
+	}
+	if (v >= (Number)INT32_MAX) {
+		return INT32_MAX;
+	}
+	if (v <= (Number)INT32_MIN) {
+		return INT32_MIN;
+	}
+	return (int32_t)v;
+}
+
+int32_t as3_str_indexOf(const char *s, const char *what, Number fromNum)
 {
 	if (s == NULL || what == NULL) {
 		return -1;
 	}
 	int32_t n = as3_strlen(s);
+	int32_t from = str_index_clamp(fromNum, 0);
 	if (from < 0) {
 		from = 0;
 	}
@@ -1679,12 +1695,13 @@ int32_t as3_str_indexOf(const char *s, const char *what, int32_t from)
 	return p ? char_of(s, (int32_t)(p - s)) : -1;
 }
 
-int32_t as3_str_lastIndexOf(const char *s, const char *what, int32_t from)
+int32_t as3_str_lastIndexOf(const char *s, const char *what, Number fromNum)
 {
 	if (s == NULL || what == NULL) {
 		return -1;
 	}
 	int32_t n = (int32_t)strlen(s), m = (int32_t)strlen(what);
+	int32_t from = str_index_clamp(fromNum, INT32_MAX);
 	int32_t start = from >= as3_strlen(s) ? n : byte_of(s, from);
 	for (int32_t i = (start < n - m ? start : n - m); i >= 0; i--)
 		if (strncmp(s + i, what, (size_t)m) == 0) {
@@ -1693,11 +1710,16 @@ int32_t as3_str_lastIndexOf(const char *s, const char *what, int32_t from)
 	return -1;
 }
 
-const char *as3_str_substr(const char *s, int32_t start, int32_t len)
+const char *as3_str_substr(const char *s, Number startNum, Number lenNum)
 {
 	int32_t n = as3_strlen(s);
+	int32_t start = str_index_clamp(startNum, 0);
+	int32_t len = str_index_clamp(lenNum, 0);
 	if (start < 0) {
-		start = n + start < 0 ? 0 : n + start;
+		start = (int64_t)n + (int64_t)start < 0 ? 0 : n + start;
+	}
+	if (start > n) {
+		start = n;
 	}
 	if (len < 0) {
 		len = 0;
@@ -1705,9 +1727,11 @@ const char *as3_str_substr(const char *s, int32_t start, int32_t len)
 	return substr_bytes(s, start, (len > n - start) ? n : start + len);
 }
 
-const char *as3_str_substring(const char *s, int32_t start, int32_t end)
+const char *as3_str_substring(const char *s, Number startNum, Number endNum)
 {
 	int32_t n = as3_strlen(s);
+	int32_t start = str_index_clamp(startNum, 0);
+	int32_t end = str_index_clamp(endNum, 0);
 	if (start < 0) { start = 0; }
 	if (end < 0) { end = 0; }
 	if (start > n) { start = n; }
@@ -1719,11 +1743,13 @@ const char *as3_str_substring(const char *s, int32_t start, int32_t end)
 	return substr_bytes(s, start, end);
 }
 
-const char *as3_str_slice(const char *s, int32_t start, int32_t end)
+const char *as3_str_slice(const char *s, Number startNum, Number endNum)
 {
 	int32_t n = as3_strlen(s);
-	if (start < 0) { start = n + start < 0 ? 0 : n + start; }
-	if (end < 0) { end = n + end < 0 ? 0 : n + end; }
+	int32_t start = str_index_clamp(startNum, 0);
+	int32_t end = str_index_clamp(endNum, 0);
+	if (start < 0) { start = (int64_t)n + (int64_t)start < 0 ? 0 : n + start; }
+	if (end < 0) { end = (int64_t)n + (int64_t)end < 0 ? 0 : n + end; }
 	return substr_bytes(s, start, end);
 }
 
@@ -2060,26 +2086,23 @@ const char *as3_str_replace(const char *s, Any pattern, Any with)
 	if (pat[0] == 0 && !fn) { /* "abc".replace("", "-") is "-abc" (it was "abc": code scan KS-34) */
 		return AS3_CAT(w, s);
 	}
+	const char *hit = strstr(s, pat);
+	if (hit == NULL) {
+		return s;
+	}
 	StrBuf out = {0};
 	const char *p = s;
-	for (;;) {
-		const char *hit = strstr(p, pat); /* an empty pattern is found at 0: the function gets ("", 0, s) */
-		if (hit == NULL) {
-			break;
-		}
-		sb_addn(&out, p, (size_t)(hit - p));
-		if (fn) {
-			/* Flash calls the function with (match, index, whole String); its result is the text */
-			Any args[3] = { any_str(pat), any_num((Number)char_of(s, (int32_t)(hit - s))), any_str(s) };
-			Any r = any_callv(with, 3, args);
-			const char *t = r.tag == ANY_T_NULL ? "null" : any_to_str(r);
-			sb_add(&out, t != NULL ? t : "");
-		} else {
-			sb_add(&out, w); /* a String pattern's replacement is literal (Ruffle: no $ substitution) */
-		}
-		p = hit + strlen(pat);
-		break; /* a String pattern is not global */
+	sb_addn(&out, p, (size_t)(hit - p));
+	if (fn) {
+		/* Flash calls the function with (match, index, whole String); its result is the text */
+		Any args[3] = { any_str(pat), any_num((Number)char_of(s, (int32_t)(hit - s))), any_str(s) };
+		Any r = any_callv(with, 3, args);
+		const char *t = r.tag == ANY_T_NULL ? "null" : any_to_str(r);
+		sb_add(&out, t != NULL ? t : "");
+	} else {
+		sb_add(&out, w); /* a String pattern's replacement is literal (Ruffle: no $ substitution) */
 	}
+	p = hit + strlen(pat);
 	sb_add(&out, p);
 	return sb_done(&out);
 }
@@ -3413,6 +3436,17 @@ const char *List_join(const As3List *l, const char *sep)
 	if (l == NULL || l->length == 0) {
 		return "";
 	}
+	if (l->length == 1) {
+		Any a = LIST_AT(l, 0);
+		if (a.tag <= ANY_T_NULL) {
+			return "";
+		}
+		if (a.tag == ANY_T_STR) {
+			return a.u.s ? a.u.s : "";
+		}
+		const char *one = any_to_str(a);
+		return one ? one : "";
+	}
 	if (sep == NULL) { /* join(null): "null" between the items, as Flash (audit AUD-035) */
 		sep = "null";
 	}
@@ -4035,16 +4069,33 @@ As3List *as3_str_split(const char *s, const char *sep, int32_t limit)
 	/* the pieces counted first: the list is made once at its size, and each piece (a string, never a short
 	   number) is written into it directly. Through List_push (growth, boxing, the compact-list checks) a
 	   CSV's million pieces were a fifth of Snailiad's world setup in Azahar (2026-11-26). */
+	bool noSep = false;
 	uint32_t pieces = 1;
 	if (k == 1) {
-		for (const char *q = s; *q; q++)
+		for (const char *q = s; *q; q++) {
 			pieces += *q == sep[0];
+		}
+		noSep = pieces == 1;
 	} else {
-		for (const char *q = s; (q = strstr(q, sep)) != NULL && (int32_t)pieces < limit; q += k)
-			pieces++;
+		const char *first = strstr(s, sep);
+		if (first == NULL) {
+			noSep = true;
+		} else {
+			pieces = 2;
+			for (const char *q = first + k; (q = strstr(q, sep)) != NULL && (int32_t)pieces < limit; q += k) {
+				pieces++;
+			}
+		}
 	}
 	if (limit >= 0 && (int32_t)pieces > limit) {
 		pieces = (uint32_t)limit;
+	}
+	if (noSep && limit >= 1) {
+		list_widen(out);
+		list_reserve(out, 1);
+		out->items[0] = any_box(as3_wb_any_at(&out->items[0], any_str(s)));
+		out->length = 1;
+		return out;
 	}
 	list_widen(out);
 	list_reserve(out, pieces);
@@ -6056,6 +6107,10 @@ static Any callv_this(Any f, Any thisArg, int argc, const Any *argv)
 	}
 	As3Closure *c = closure_of(f);
 	if (c == NULL) {
+		Any out = ANY_UNDEF;
+		if (as3_dict_call != NULL && f.tag == ANY_T_OBJ && as3_dict_call(f, thisArg, argc, argv, &out)) {
+			return out;
+		}
 		as3_warn("call of a value that is not a function", any_to_str(f) ? any_to_str(f) : "null");
 		return ANY_UNDEF;
 	}
@@ -7467,14 +7522,16 @@ static bool string_site(As3DynSite *site, const char *s, const char *name, int a
 			return false;
 		}
 	}
+	const Number n0 = argc > 0 && argv[0].tag == ANY_T_NUM ? argv[0].u.n : 0.0;
+	const Number n1 = argc > 1 ? argv[1].u.n : (Number)0x7fffffff;
 	const int32_t i0 = argc > 0 && argv[0].tag == ANY_T_NUM ? AS3_INT(argv[0].u.n) : 0;
 	const int32_t i1 = argc > 1 ? AS3_INT(argv[1].u.n) : 0x7fffffff;
 	switch (m - STRING_SITE) {
-	case 0: *out = any_str(as3_str_substr(s, i0, i1)); break;
-	case 1: *out = any_str(as3_str_substring(s, i0, i1)); break;
+	case 0: *out = any_str(as3_str_substr(s, n0, n1)); break;
+	case 1: *out = any_str(as3_str_substring(s, n0, n1)); break;
 	case 2: *out = any_str(as3_str_charAt(s, i0)); break;
 	case 3: *out = any_num(as3_str_charCodeAt(s, i0)); break;
-	case 4: *out = any_num(as3_str_indexOf(s, argv[0].u.s, argc > 1 ? i1 : 0)); break;
+	case 4: *out = any_num(as3_str_indexOf(s, argv[0].u.s, argc > 1 ? n1 : 0.0)); break;
 	default: *out = any_obj(as3_str_split_any(s, argv[0], i1)); break;
 	}
 	return true;
@@ -7553,8 +7610,10 @@ Any dyn_callv_in(const As3Class *scope, Any object, const char *name, int argc, 
 		const char *s = object.u.s;
 		Any a0 = argc > 0 ? argv[0] : ANY_UNDEF;
 		bool noSecond = argc <= 1 || argv[1].tag == ANY_T_UNDEF;
-		int32_t i0 = argc > 0 ? AS3_INT(any_to_num(argv[0])) : 0;
-		int32_t i1 = noSecond ? 0x7fffffff : AS3_INT(any_to_num(argv[1]));
+		Number n0 = argc > 0 ? any_to_num(argv[0]) : 0.0;
+		Number n1 = noSecond ? (Number)0x7fffffff : any_to_num(argv[1]);
+		int32_t i0 = argc > 0 ? AS3_INT(n0) : 0;
+		int32_t i1 = noSecond ? 0x7fffffff : AS3_INT(n1);
 		const char *a0s = a0.tag == ANY_T_NULL ? "null" : any_to_str(a0);
 		if (a0s == NULL) {
 			a0s = "";
@@ -7568,16 +7627,16 @@ Any dyn_callv_in(const As3Class *scope, Any object, const char *name, int argc, 
 			}
 			return any_str(r);
 		}
-		if (strcmp(name, "indexOf") == 0) { return any_num(as3_str_indexOf(s, a0s, noSecond ? 0 : i1)); }
-		if (strcmp(name, "lastIndexOf") == 0) { return any_num(as3_str_lastIndexOf(s, a0s, i1)); }
+		if (strcmp(name, "indexOf") == 0) { return any_num(as3_str_indexOf(s, a0s, noSecond ? 0.0 : n1)); }
+		if (strcmp(name, "lastIndexOf") == 0) { return any_num(as3_str_lastIndexOf(s, a0s, n1)); }
 		if (strcmp(name, "split") == 0) { /* no separator (undefined): the whole String */
 			return any_obj(argc == 0 || a0.tag == ANY_T_UNDEF ? as3_str_split1(s) : as3_str_split_any(s, a0, i1));
 		}
 		if (strcmp(name, "charAt") == 0) { return any_str(as3_str_charAt(s, i0)); }
 		if (strcmp(name, "charCodeAt") == 0) { return any_num(as3_str_charCodeAt(s, i0)); }
-		if (strcmp(name, "substr") == 0) { return any_str(as3_str_substr(s, i0, i1)); }
-		if (strcmp(name, "substring") == 0) { return any_str(as3_str_substring(s, i0, i1)); }
-		if (strcmp(name, "slice") == 0) { return any_str(as3_str_slice(s, i0, i1)); }
+		if (strcmp(name, "substr") == 0) { return any_str(as3_str_substr(s, n0, n1)); }
+		if (strcmp(name, "substring") == 0) { return any_str(as3_str_substring(s, n0, n1)); }
+		if (strcmp(name, "slice") == 0) { return any_str(as3_str_slice(s, n0, n1)); }
 		if (strcmp(name, "toLowerCase") == 0) { return any_str(as3_str_toLowerCase(s)); }
 		if (strcmp(name, "toUpperCase") == 0) { return any_str(as3_str_toUpperCase(s)); }
 		/* the locale forms: Flash uses the system locale, the console has none; the plain mapping

@@ -119,6 +119,9 @@ void TextureBase_readySoon(TextureBase *self)
 void TextureBase_dispose(TextureBase *self)
 {
 	AS3_SELF(self);
+	if (self->bitmapData != NULL) {
+		Stage3DRender_disposeResource((void *)self->bitmapData, 1);
+	}
 	AS3_STORE_FIELD(BitmapData *, self, self->bitmapData, NULL);
 	AS3_STORE_FIELD(BitmapData *, self, self->depthBuffer, NULL);
 	AS3_STORE_FIELD(BitmapData *, self, self->stencilBuffer, NULL);

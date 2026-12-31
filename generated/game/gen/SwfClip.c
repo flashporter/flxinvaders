@@ -15,6 +15,7 @@ int32_t SwfClip_cameBack = 0;
 SwfPlace *SwfClip__read;
 As3List *SwfClip__states;
 int32_t SwfClip_AHEAD = 50;
+int32_t SwfClip_LOOK_BATCH = 4;
 
 static const As3GcRef SwfClip_gcRefs[] = {
 	{(uint16_t)offsetof(SwfClip, _target), 0},
@@ -329,7 +330,7 @@ void SwfClip_show(SwfClip *self, int32_t frame)
 	int32_t f = 0;
 	int32_t next1 = 0;
 	As3List *heard = NULL;
-	int32_t last = 0;
+	int32_t from = 0;
 	int32_t to = 0;
 	As3List *_t1;
 	int32_t _t2;
@@ -360,7 +361,7 @@ void SwfClip_show(SwfClip *self, int32_t frame)
 		SwfClip__states = NULL;
 		for (f = 0; f < frame; f++) {
 			for (i = 0, j = SwfFrames_gone((SwfFrames *)all, f); i < j; i++) {
-				_t1 = state, _t2 = SwfFrames_goneDepth((SwfFrames *)all, f, i), List_set(_t1, _t2, any_num(0));
+				_t1 = state, _t2 = SwfFrames_goneDepth((SwfFrames *)all, f, i), List_setNum(_t1, _t2, 0);
 			}
 			at = SwfFrames_first((SwfFrames *)all, f);
 			for (j = SwfFrames_count((SwfFrames *)all, f); j > 0; j--) {
@@ -409,14 +410,24 @@ void SwfClip_show(SwfClip *self, int32_t frame)
 	if (self->_stream != NULL) {
 		SwfStream_entered((SwfStream *)self->_stream, frame, next);
 	}
-	/* The pictures of the next AHEAD frames. Not after a jump: most clips stop on the frame they start with. Playing on, */
-	/* the first frame looks at all of them, then only the last is new */
-	last = AS3_NN(SwfFrames *, all)->length;
-	to = (int32_t)(uint32_t)(((int64_t)frame + SwfClip_AHEAD));
-	if (next && ((!self->_looked || (to <= last)))) {
-		SwfCharacter_look((SwfCharacter *)self->_c, AS3_INT((self->_looked ? (Number)(((int64_t)to - 1)) : frame)), ((to < last) ? to : last));
+	/* Open upcoming character records gradually. A jump discards the */
+	/* old range. Playback still opens the current frame synchronously. */
+	if (!next) {
+		self->_lookTo = 0;
+	} else {
+		from = ((self->_lookTo > frame) ? self->_lookTo : frame);
+		to = (int32_t)(uint32_t)(((int64_t)frame + SwfClip_AHEAD));
+		if (to > ((int64_t)from + SwfClip_LOOK_BATCH)) {
+			to = (int32_t)(uint32_t)(((int64_t)from + SwfClip_LOOK_BATCH));
+		}
+		if (to > AS3_NN(SwfFrames *, all)->length) {
+			to = AS3_NN(SwfFrames *, all)->length;
+		}
+		if (from < to) {
+			SwfCharacter_look((SwfCharacter *)self->_c, from, to);
+		}
+		self->_lookTo = to;
 	}
-	self->_looked = next;
 }
 
 /* are the things shown now all ones that never change by themselves? */
@@ -718,7 +729,7 @@ void SwfClip_fields(SwfClip *self)
 	self->_seenSx = 0;
 	self->_seenSy = 0;
 	self->_baking = false;
-	self->_looked = false;
+	self->_lookTo = 0;
 }
 
 bool SwfClip_inited;

@@ -44,6 +44,7 @@ static const GameVT VCR_gvt = {
 	.DisplayObject_contentPolygons = (void *)Sprite_contentPolygons,
 	.DisplayObject_drawContent = (void *)Sprite_drawContent,
 	.DisplayObject_filterReach = (void *)DisplayObjectContainer_filterReach,
+	.DisplayObjectContainer_mouseArea = (void *)Sprite_mouseArea,
 	.InteractiveObject_tabByItself = (void *)Sprite_tabByItself,
 	.EventDispatcher_dispatchEvent = (void *)EventDispatcher_dispatchEvent,
 	.EventDispatcher_holdsMethodsWeakly = (void *)EventDispatcher_holdsMethodsWeakly,

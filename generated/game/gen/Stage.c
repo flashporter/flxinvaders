@@ -42,6 +42,7 @@ static const GameVT Stage_gvt = {
 	.DisplayObject_contentPolygons = (void *)DisplayObject_contentPolygons,
 	.DisplayObject_drawContent = (void *)DisplayObject_drawContent,
 	.DisplayObject_filterReach = (void *)DisplayObjectContainer_filterReach,
+	.DisplayObjectContainer_mouseArea = (void *)DisplayObjectContainer_mouseArea,
 	.InteractiveObject_tabByItself = (void *)InteractiveObject_tabByItself,
 	.EventDispatcher_dispatchEvent = (void *)EventDispatcher_dispatchEvent,
 	.EventDispatcher_holdsMethodsWeakly = (void *)Stage_holdsMethodsWeakly,

@@ -42,6 +42,9 @@ void IndexBuffer3D_uploadFromByteArray(IndexBuffer3D *self, As3Bytes *source, ui
 void IndexBuffer3D_dispose(IndexBuffer3D *self)
 {
 	AS3_SELF(self);
+	if (self->data != NULL) {
+		Stage3DRender_disposeResource((void *)self->data, 0);
+	}
 	AS3_STORE_FIELD(As3Bytes *, self, self->data, NULL);
 }
 

@@ -265,6 +265,9 @@ const char *as3_obj_str(const void *object);  /* "[object Name]" */
    AVM1 player. */
 enum { AS3_HINT_NONE = 0, AS3_HINT_NUMBER = 1, AS3_HINT_STRING = 2 };
 extern Any (*as3_dict_to_primitive)(Any object, int hint);
+/* the AVM1 player calls one of its functions for this runtime: a method the movie put on String.prototype, the function given to
+   Array.sort. false: the object is no function. NULL with no AVM1 player */
+extern bool (*as3_dict_call)(Any function, Any thisArg, int argc, const Any *argv, Any *out);
 /* an AS2 value as SharedObject writes it (avm1.c); NULL: a movie of AS3, whose values are written as they are */
 extern Any (*as3_saved_form)(Any value);
 /* a number's text where it is not ActionScript 3's (as3/avm1_number.inc); NULL from it: the same as there */
@@ -363,11 +366,11 @@ Any NativeFile_bytesOfHex(const char *s, int32_t at, int32_t count);
 const char *as3_str_charAt(const char *s, int32_t i);
 Number as3_str_charCodeAt(const char *s, int32_t i);
 int32_t as3_str_localeCompare(const char *s, const char *other); /* Flash: UTF-16 unit difference */
-int32_t as3_str_indexOf(const char *s, const char *what, int32_t from);
-int32_t as3_str_lastIndexOf(const char *s, const char *what, int32_t from);
-const char *as3_str_substr(const char *s, int32_t start, int32_t len);
-const char *as3_str_substring(const char *s, int32_t start, int32_t end);
-const char *as3_str_slice(const char *s, int32_t start, int32_t end);
+int32_t as3_str_indexOf(const char *s, const char *what, Number from);
+int32_t as3_str_lastIndexOf(const char *s, const char *what, Number from);
+const char *as3_str_substr(const char *s, Number start, Number len);
+const char *as3_str_substring(const char *s, Number start, Number end);
+const char *as3_str_slice(const char *s, Number start, Number end);
 const char *as3_str_toLowerCase(const char *s);
 const char *as3_str_toUpperCase(const char *s);
 const char *as3_str_replace(const char *s, Any pattern, Any with); /* first match only, as AS3 with a String pattern */
@@ -707,16 +710,23 @@ static inline void *List_getObj(const As3List *l, int32_t i)
    Vector.<Number> / Array math loops such as skeletal skinning and particle updates).
    Fast path targets compact==2 (atomic unboxed double array) to keep ARM11 hot loops L1 I-cache resident;
    boxed/sparse/short lists fall through to the out-of-line slow helpers. */
-Number List_getNumSlow(const As3List *l, int32_t i);
-Number List_setNumSlow(As3List *l, int32_t i, Number n);
+#if defined(__GNUC__)
+#define AS3_LIKELY(x) __builtin_expect(!!(x), 1)
+#define AS3_COLD __attribute__((cold))
+#else
+#define AS3_LIKELY(x) (x)
+#define AS3_COLD
+#endif
+Number List_getNumSlow(const As3List *l, int32_t i) AS3_COLD;
+Number List_setNumSlow(As3List *l, int32_t i, Number n) AS3_COLD;
 static inline Number List_getNum(const As3List *l, int32_t i)
 {
-	if (l != NULL && (uint32_t)i < l->length) {
-		if (l->compact == 2) {
-			return ((const double *)(const void *)l->items)[i];
-		}
+	if (AS3_LIKELY(l != NULL && (uint32_t)i < l->length)) {
 		if (l->compact == 5) {
 			return (Number)((const float *)(const void *)l->items)[i];
+		}
+		if (l->compact == 2) {
+			return ((const double *)(const void *)l->items)[i];
 		}
 	}
 	return List_getNumSlow(l, i);
@@ -724,7 +734,7 @@ static inline Number List_getNum(const As3List *l, int32_t i)
 Any List_setSlow(As3List *l, int32_t i, Any v);
 static inline Number List_setNum(As3List *l, int32_t i, Number n)
 {
-	if (l != NULL && (uint32_t)i < l->length && l->source == NULL) {
+	if (AS3_LIKELY(l != NULL && (uint32_t)i < l->length && l->source == NULL)) {
 		if (l->compact == 2) {
 			((double *)(void *)l->items)[i] = n;
 			return n;
@@ -738,6 +748,85 @@ static inline Number List_setNum(As3List *l, int32_t i, Number n)
 		}
 	}
 	return List_setNumSlow(l, i, n);
+}
+/* Loop-hoisted views for pure numeric Vector.<Number>/Array loops (tools/as2c/emit_opt.py).
+   Keeping items/length/compact in local registers avoids reloading As3List fields across every
+   indexed read/write inside hot loops (skinning, bounding volumes, fluid/particle updates). */
+typedef struct {
+	const void *items;
+	uint32_t length;
+	uint8_t compact; /* 2 = double*, 5 = float*, 0 = slow fallback */
+} As3NumRo;
+static inline As3NumRo List_numRo(const As3List *l)
+{
+	As3NumRo r = {NULL, 0, 0};
+	if (l != NULL && (l->compact == 2 || l->compact == 5)) {
+		r.items = l->items;
+		r.length = l->length;
+		r.compact = l->compact;
+	}
+	return r;
+}
+static inline Number List_roGet(As3NumRo r, const As3List *l, int32_t i)
+{
+	if (AS3_LIKELY((uint32_t)i < r.length)) {
+		if (r.compact == 5) {
+			return (Number)((const float *)r.items)[i];
+		}
+		return ((const double *)r.items)[i];
+	}
+	return List_getNumSlow(l, i);
+}
+static inline Number List_f32Get(const float *f, uint32_t len, const As3List *l, int32_t i)
+{
+	if (AS3_LIKELY((uint32_t)i < len)) {
+		return (Number)f[i];
+	}
+	return List_getNumSlow(l, i);
+}
+static inline Number List_f64Get(const double *d, uint32_t len, const As3List *l, int32_t i)
+{
+	if (AS3_LIKELY((uint32_t)i < len)) {
+		return d[i];
+	}
+	return List_getNumSlow(l, i);
+}
+typedef struct {
+	double *d;       /* NULL = not compact-2 yet; (double *)(uintptr_t)1 = aliased sentinel */
+	uint32_t length;
+} As3NumRw;
+static inline As3NumRw List_numRw(As3List *l)
+{
+	As3NumRw w = {NULL, 0};
+	if (l != NULL && l->compact == 2 && l->source == NULL) {
+		w.d = (double *)(void *)l->items;
+		w.length = l->length;
+	}
+	return w;
+}
+static inline As3NumRw List_numRwAliased(void)
+{
+	As3NumRw w = {(double *)(uintptr_t)1, 0};
+	return w;
+}
+static inline Number List_rwGet(As3NumRw w, const As3List *l, int32_t i)
+{
+	if (AS3_LIKELY((uint32_t)i < w.length)) {
+		return w.d[i];
+	}
+	return List_getNumSlow(l, i);
+}
+static inline Number List_rwSet(As3NumRw *w, As3List *l, int32_t i, Number n)
+{
+	if (AS3_LIKELY((uint32_t)i < w->length)) {
+		w->d[i] = n;
+		return n;
+	}
+	Number r = List_setNumSlow(l, i, n);
+	if (w->d != (double *)(uintptr_t)1) {
+		*w = List_numRw(l);
+	}
+	return r;
 }
 /* `l[i] = new Rectangle(x, y, w, h)` as a statement (as2c): the rectangle kept in the item when it can be */
 void List_setNewRect(As3List *l, int32_t i, Number x, Number y, Number w, Number h);

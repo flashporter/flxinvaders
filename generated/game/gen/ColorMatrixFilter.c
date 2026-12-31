@@ -80,8 +80,25 @@ Number ColorMatrixFilter_filterKey(ColorMatrixFilter *self, Number h)
 	int32_t i = 0;
 	AS3_SELF(self);
 	h = ((h * 0.97) + 6.0);
-	for (i = 0; i < 20; i++) {
-		h = ((h * 0.97) + (List_getNum(self->_matrix, i) * ((2.3 + (i * 0.37)))));
+	{
+		const As3NumRo _nr0 = List_numRo(self->_matrix);
+		if (_nr0.compact == 5) {
+			const float *_nf0 = (const float *)_nr0.items;
+			const uint32_t _nl0 = _nr0.length;
+			for (i = 0; i < 20; i++) {
+				h = ((h * 0.97) + (List_f32Get(_nf0, _nl0, self->_matrix, i) * ((2.3 + (i * 0.37)))));
+			}
+		} else if (_nr0.compact == 2) {
+			const double *_nd0 = (const double *)_nr0.items;
+			const uint32_t _nl0 = _nr0.length;
+			for (i = 0; i < 20; i++) {
+				h = ((h * 0.97) + (List_f64Get(_nd0, _nl0, self->_matrix, i) * ((2.3 + (i * 0.37)))));
+			}
+		} else {
+			for (i = 0; i < 20; i++) {
+				h = ((h * 0.97) + (List_getNum(self->_matrix, i) * ((2.3 + (i * 0.37)))));
+			}
+		}
 	}
 	return h;
 	return NAN;

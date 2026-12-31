@@ -17,7 +17,8 @@
  *                              steps the person had, so the game does exactly what it did then
  *   <frame> do <command>       a command for the program itself, given to Script_doHook when the
  *                              frame comes (translated Flash programs: platform/flash/flash_port.c
- *                              Flash_command: set / call / ifis / ifnot / log on AS3 names). Tests
+ *                              Flash_command: set / call / ifis / ifnot / log on AS3 names, or on
+ *                              _root.name in an AS2 movie: do set _root.episode 2). Tests
  *                              that drive a game from inside (tests/crawl_translated.py)
  *
  *   <frame> steps 17 16 17     the clock of that frame and the next ones, each as ms since the frame before
@@ -60,6 +61,11 @@ extern bool Script_record;
 /* "gpu_prof 1": the 3DS GPU player measures its CPU time by eye and kind of work (runtime.log line
    "gpu play CPU"). Off by default: the measuring itself costs about 1 ms a frame (KingdomGen, Azahar) */
 extern bool Script_gpuProf;
+#ifdef PORT_FRAME_TRACE
+/* "frame_trace FIRST LAST BUILD INPUT" selects an inclusive zero-based frame range.
+   BUILD and INPUT are nonzero experiment identifiers assigned by the runner. */
+extern uint32_t Script_traceFirst, Script_traceLast, Script_traceBuild, Script_traceInput, Script_recovery, Script_peak;
+#endif
 
 extern int64_t Script_date;    /* "date N": As3_dateStart; < 0 = not set */
 /* the game's state as a number (flash_port.h Flash_stateHash), compared at `check` lines; NULL: not compared */

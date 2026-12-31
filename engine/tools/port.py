@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""FlashPorter: a Flash game translated with its own Flixel (any version) to the 3DS. Run it in the flashporter folder,
+"""FlashPorter: a Flash game's own code, with the framework it brings, on the 3DS. Run it in the flashporter folder,
 for a game folder next to it (its ActionScript, assets and port.json):
 
   python tools/port.py --game ../<name> inspect-swf  audit an AVM1 source without generating a game
@@ -156,7 +156,7 @@ def sources(platform, overrides=False):
                   ENG / "platform/web/web_saves.c", ENG / "platform/host/media.c", ENG / "platform/host/gcroots.c"]
     else:
         files += [ENG / "platform/flash/main_3ds.c", ENG / "platform/3ds/media.c", ENG / "platform/3ds/gpu.c",
-                  ENG / "platform/3ds/asynclog.c", ENG / "platform/3ds/handles.c", ENG / "platform/3ds/onepage.c", ENG / "platform/3ds/linearcheck.c", ENG / "platform/3ds/plays.c", ENG / "platform/common/playlog.c"]
+                  ENG / "platform/3ds/asynclog.c", ENG / "platform/3ds/handles.c", ENG / "platform/3ds/onepage.c", ENG / "platform/3ds/linearcheck.c", ENG / "platform/3ds/plays.c", ENG / "platform/3ds/opendsp.c", ENG / "platform/common/playlog.c"]
     return files
 
 
@@ -1037,13 +1037,14 @@ def swf_document(src):
     return None
 
 
-TR_GAME_H = """/* written by tools/port.py: a game translated with its own Flixel */
+TR_GAME_H = """/* written by tools/port.py: a translated game */
 #ifndef GAME_H
 #define GAME_H
 #include "as3/as3rt.h"
 #include "flash/flash.h"
 #include "flash/text.h"
 #include "flash/stage3d.h"
+#include "flash/pbj.h"
 #include "flash/filters.h"
 #include "flash/sound_backend.h"
 #include "gen/gen.h"
@@ -1488,6 +1489,9 @@ def document_of(src):
     if doc is None and timeline_swf() and (BUILD / "swf_symbols").is_dir():
         # the document class written for a SWF that links none (as2c_command, symbols.root_source)
         doc = swf_document(BUILD / "swf_symbols")
+    st = PCFG.get("stage")
+    if doc is not None and isinstance(st, list) and len(st) == 2:
+        doc = (doc[0], int(st[0]), int(st[1]), doc[3], doc[4])
     return doc
 
 
@@ -1572,7 +1576,7 @@ def cmd_lang_scan(_a):
 
 
 def cmd_gen(_a):
-    """translated mode: the game and its own Flixel -> generated/game/gen (as2c)"""
+    """the game and the framework it brings -> generated/game/gen (as2c)"""
     src, libraries = tr_sources()
     gen = TR / "game/gen"
     gen.mkdir(parents=True, exist_ok=True)
@@ -1607,7 +1611,8 @@ def cmd_gen(_a):
         source = avm1_source()
         if source is None or timeline_swf() != source:
             fail("The AVM1 player requires the same SWF for its timeline and action tables")
-        run([sys.executable, ENG / "tools/avm1/avm1c.py", source, "--symbols", "--native", "--split", "200", "--out", tmp / "movie_actions.c"])
+        run([sys.executable, ENG / "tools/avm1/avm1c.py", source, "--symbols", "--native", "--split", "200", "--out", tmp / "movie_actions.c",
+             "--loads", *(swf for _number, _name, swf in movie_list())])
         avm1_loads(tmp)
         avm1_faults(found)
         header = "#define FLASH_AVM1_PLAYER 1\n" + header
@@ -1817,6 +1822,7 @@ def _swf_timeline_fonts(swf_paths, families: set, font_chars, font_salt: bytes, 
     # TTF made of them: with those Big Pixel Racing's talks stood line upon line and its HUD was cut at the top (2026-12-22)
     lines = {}
     edits = []  # (the fonts of its SWF by id, a DefineEditText's body)
+    exported, entries = [], {}  # (the fonts of its SWF by id, an id, its name in ExportAssets); (id, that SWF): (font_name, its by_name entry)
     for swf_path in swf_paths:
         if not swf_path.is_file():
             continue
@@ -1827,6 +1833,14 @@ def _swf_timeline_fonts(swf_paths, families: set, font_chars, font_salt: bytes, 
         c.u16()
         fonts, fields = {}, {}
         for tag in et.tag_stream(body[c.pos >> 3:]):
+            if tag.code == 56 and len(tag.body) >= 2:  # ExportAssets: an AS2 script asks for a font by the name it is exported under
+                at = 2
+                for _ in range(struct.unpack_from("<H", tag.body, 0)[0]):
+                    end = tag.body.find(b"\0", at + 2)
+                    if end < 0:
+                        break
+                    exported.append((fonts, struct.unpack_from("<H", tag.body, at)[0], tag.body[at + 2:end].decode("utf-8", "replace").strip()))
+                    at = end + 1
             if tag.code in (10, 48, 75):
                 try:
                     f = et.parse_font_tag(tag.code, tag.body)
@@ -1838,12 +1852,23 @@ def _swf_timeline_fonts(swf_paths, families: set, font_chars, font_salt: bytes, 
                     if fn:
                         ascii_n = sum(1 for g in f.glyphs if g.code is not None and 32 <= g.code < 127)
                         by_name.setdefault(fn, []).append((ascii_n, tag.code, tag.body))
+                        entries[f.id, id(fonts)] = (fn, by_name[fn][-1])
                         has_letters.setdefault(fn, []).append(bool(f.glyphs))
                     if fn and f.layout and f.layout["ascent"] > 0:
                         lines.setdefault(fn, (f.layout["ascent"] / f.em, f.layout["descent"] / f.em))
             elif tag.code == 37 and len(tag.body) >= 2:
                 fields[struct.unpack_from("<H", tag.body, 0)[0]] = tag.body
         edits += [(fonts, ebody) for ebody in fields.values()]
+    coded = set(coded)
+    for fonts, fid, name in exported:
+        fn, entry = entries.get((fid, id(fonts)), (None, None))
+        if fn is not None and name and not re.search(r'[\\/:*?"<>|]', name):
+            coded.add(name)
+            if name != fn:
+                by_name.setdefault(name, []).append(entry)
+                has_letters.setdefault(name, []).append(bool(fonts[fid].glyphs))
+                if fn in lines:
+                    lines.setdefault(name, lines[fn])
     needed = {fn: set() for fn in by_name if fn in coded}  # font_name -> set(sizes)
     for fonts, ebody in edits:
         ec = et.Cursor(ebody)
@@ -1964,6 +1989,8 @@ def port_files(font_text, sound_jobs):
                 shutil.copy2(f, raw)
         elif suffix in (".mp3", ".wav"):
             sound_jobs.append((f, rel))
+        elif suffix == ".atf":
+            copy_atf_asset(f, ROMFS / rel)
         else:
             dst = ROMFS / rel
             if not dst.exists() or dst.read_bytes() != f.read_bytes():
@@ -1973,6 +2000,30 @@ def port_files(font_text, sound_jobs):
                 font_text.append(f.read_text(encoding="utf-8", errors="replace"))
         n += 1
     return n
+
+
+def copy_atf_asset(src_file, dst_file, made=None):
+    """Copy an .atf file to romfs, transcoding JPEG-XR+LZMA DXT ATF (formats 2/4/12/13, 2D or cubemap)
+    into hardware-native ETC1/ETC1A4 ATF via tools/atf/atf.py."""
+    raw = src_file.read_bytes()
+    sys.path.insert(0, str(ENG / "tools/atf"))
+    import atf as atf_mod
+    if atf_mod.needs_transcode(raw):
+        need = (made.stale(dst_file, src_file) if made is not None else True)
+        if not need and dst_file.exists():
+            try:
+                need = atf_mod.needs_transcode(dst_file.read_bytes()[:32])
+            except OSError:
+                need = True
+        if need:
+            dst_file.parent.mkdir(parents=True, exist_ok=True)
+            out = atf_mod.transcode(raw)
+            dst_file.write_bytes(out)
+            print("  atf transcode: %s (%d -> %d KB)" % (src_file.name, len(raw) // 1024, len(out) // 1024))
+    else:
+        if (made.stale(dst_file, src_file) if made is not None else (not dst_file.exists() or dst_file.read_bytes() != raw)):
+            dst_file.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_file, dst_file)
 
 
 def assets_translated():
@@ -2032,7 +2083,7 @@ def assets_translated():
                     while ek < len(eparts) and eparts[ek] == "..":
                         eparts[ek] = "_up"
                         ek += 1
-                    symbol_embeds["/".join(eparts)] = symbol.group(1)
+                    symbol_embeds.setdefault("/".join(eparts), set()).add(symbol.group(1))
     stubs = embedded_stubs(src)
     for root in roots:
         for f in sorted(root.rglob("*")):
@@ -2043,9 +2094,15 @@ def assets_translated():
             f = own_asset(rel, stubs.get(f, f))
             suffix = f.suffix.lower()
             if suffix == ".swf" and rel.as_posix() in symbol_embeds:
-                dst = ROMFS / (str(rel) + ".argb")
-                if made.stale(dst, f):
-                    extract_swf_symbol(f, symbol_embeds[rel.as_posix()], dst)
+                syms = sorted(symbol_embeds[rel.as_posix()])
+                for sym in syms:
+                    dst = ROMFS / ("%s__%s.argb" % (str(rel), sym))
+                    if made.stale(dst, f):
+                        extract_swf_symbol(f, sym, dst)
+                if len(syms) == 1:
+                    dst = ROMFS / (str(rel) + ".argb")
+                    if made.stale(dst, f):
+                        extract_swf_symbol(f, syms[0], dst)
             if suffix in (".png", ".jpg", ".jpeg", ".gif"):
                 dst = ROMFS / (str(rel) + ".argb")
                 swz_on = bool(CFG.get("3ds", {}).get("swizzle_textures"))
@@ -2061,7 +2118,9 @@ def assets_translated():
                 counts["sounds"] += 1
             elif f.name in code:
                 dst = ROMFS / rel
-                if made.stale(dst, f):
+                if suffix == ".atf":
+                    copy_atf_asset(f, dst, made)
+                elif made.stale(dst, f):
                     dst.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(f, dst)
                 if suffix in (".xml", ".json", ".txt", ".csv", ".ini") and f.stat().st_size < 2_000_000:
@@ -2071,7 +2130,8 @@ def assets_translated():
     # generated code lists every one it embeds.
     ups = set()
     for c in sorted((TR / "game" / "gen").glob("*.c")):
-        ups.update(re.findall(r'"((?:_up/)+[^"]+)"', c.read_text(encoding="utf-8", errors="replace")))
+        for raw_up in re.findall(r'"((?:_up/)+[^"]+)"', c.read_text(encoding="utf-8", errors="replace")):
+            ups.add(raw_up.split("#", 1)[0])
     for name in sorted(ups):
         parts = name.split("/")
         k = 0
@@ -2092,9 +2152,15 @@ def assets_translated():
             continue
         suffix = f.suffix.lower()
         if suffix == ".swf" and name in symbol_embeds:
-            dst = ROMFS / (name + ".argb")
-            if made.stale(dst, f):
-                extract_swf_symbol(f, symbol_embeds[name], dst)
+            syms = sorted(symbol_embeds[name])
+            for sym in syms:
+                dst = ROMFS / ("%s__%s.argb" % (name, sym))
+                if made.stale(dst, f):
+                    extract_swf_symbol(f, sym, dst)
+            if len(syms) == 1:
+                dst = ROMFS / (name + ".argb")
+                if made.stale(dst, f):
+                    extract_swf_symbol(f, syms[0], dst)
         if suffix in (".png", ".jpg", ".jpeg", ".gif"):
             dst = ROMFS / (name + ".argb")
             swz_on = bool(CFG.get("3ds", {}).get("swizzle_textures"))
@@ -2110,7 +2176,9 @@ def assets_translated():
             counts["sounds"] += 1
         else:
             dst = ROMFS / name
-            if made.stale(dst, f):
+            if suffix == ".atf":
+                copy_atf_asset(f, dst, made)
+            elif made.stale(dst, f):
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(f, dst)
             if suffix in (".xml", ".json", ".txt", ".csv", ".ini") and f.stat().st_size < 2_000_000:
@@ -2225,6 +2293,8 @@ def assets_translated():
     # Flixel's font: the copy in tools/flixel_src
     named = fonts_by_name(sorted(src.rglob("*.ttf")))
     timelines = [ROOT / CFG["timeline"], *(f for f, _base, _folder in embedded_movies(src))] if CFG.get("timeline") else []
+    if timelines:  # (the SWFs an AS2 game loads have texts and fonts of their own)
+        timelines += [ROOT / path for _url, path in sorted((TCFG.get("movies") or {}).items())]
     swf_names, coded = set().union(*(swf_font_names(swf) for swf in timelines if swf.is_file())), set()
     for ttf in [ENG / "tools/flixel_src/2.55/org/flixel/data/nokiafc22.ttf"] + sorted(src.rglob("*.ttf")):
         stem = "system" if ttf.name == "nokiafc22.ttf" else ttf.stem
@@ -2892,6 +2962,8 @@ def cmd_icon(_a):
 
 # the console's processor; no access that is not aligned (as3/words.h says why). The tests build with the same (run_tests.py)
 CONSOLE_ARCH = ["-march=armv6k", "-mtune=mpcore", "-mfloat-abi=hard", "-mtp=soft", "-mno-unaligned-access"]
+# where the assembler finds an .incbin (platform/3ds/opendsp.c): devkitARM's gcc 16.1 does not hand it the -I of the compiler
+CONSOLE_ASSEMBLER = "-Wa,-I%s" % ENG
 
 
 def cmd_build(_a):
@@ -2908,7 +2980,8 @@ def cmd_build(_a):
     flags = arch + ["-O2", "-g", "-Wall", "-Wno-unused-parameter", "-Werror=misleading-indentation", "-Wno-override-init",
                     "-ffunction-sections", "-fdata-sections", "-D__3DS__", "-std=gnu11", "-fwrapv",
                     f'-DPORT_DATA_ROOT="{data_root}"',
-                    f"-I{ENG / 'vendor'}", *["-I%s" % d for d in include_roots()], f"-I{s / 'libctru/include'}", f"-I{s / 'portlibs/3ds/include'}"]
+                    f"-I{ENG / 'vendor'}", *["-I%s" % d for d in include_roots()], CONSOLE_ASSEMBLER,
+                    f"-I{s / 'libctru/include'}", f"-I{s / 'portlibs/3ds/include'}"]
     if CFG.get("3ds", {}).get("float32_vectors"):
         flags.append("-DAS3_FLOAT32_VECTORS")
     flags += os.environ.get("PORT_CFLAGS", "").split()  # e.g. -DAS3_GC_CHECK (memory checks, see as3/as3gc.c)
@@ -2951,7 +3024,7 @@ def cmd_build(_a):
     Image.open(icon_src).convert("RGB").resize((48, 48), Image.NEAREST).save(icon)
     Image.open(icon).resize((24, 24), Image.BOX).save(work / "icon24.png")
     smdh = work / f"{NAME}.smdh"
-    run([exe(s / "tools/bin/smdhtool"), "--create", TITLE, CFG.get("description", "Flixel game for Nintendo 3DS"),
+    run([exe(s / "tools/bin/smdhtool"), "--create", TITLE, CFG.get("description", "Flash game for Nintendo 3DS"),
          CFG.get("author", "as2c"), icon, smdh, work / "icon24.png"])
     out = ROOT / "release" / f"{NAME}.3dsx"
     out.parent.mkdir(exist_ok=True)
@@ -3138,13 +3211,6 @@ def cmd_deploy(a):
     dest.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, dest / src.name)
     print("deployed", dest / src.name)
-    dsp = dest / "dspfirm.cdc"
-    if not dsp.exists():
-        if any(k in str(sd).lower() for k in ("azahar", "citra")):
-            dsp.write_bytes(bytes(0x8000))  # emulators accept any file (HLE audio)
-            print("created placeholder", dsp)
-        else:
-            print("NOTE: %s is missing: no sound until you copy your console's DSP firmware dump there" % dsp)
 
 
 def cmd_azahar(a):

@@ -342,8 +342,25 @@ Number DisplayObject_sigBase(DisplayObject *self, Number h)
 		h = (((((h * 0.97) + (self->_ma * 7.1)) + (self->_mb * 11.3)) + (self->_mc * 13.7)) + (self->_md * 17.9));
 	}
 	if (!selfFilter && (self->_ct != NULL)) {
-		for (i = 0; i < 8; i++) {
-			h = ((h * 0.97) + (List_getNum(self->_ct, i) * ((3.1 + i))));
+		{
+			const As3NumRo _nr0 = List_numRo(self->_ct);
+			if (_nr0.compact == 5) {
+				const float *_nf0 = (const float *)_nr0.items;
+				const uint32_t _nl0 = _nr0.length;
+				for (i = 0; i < 8; i++) {
+					h = ((h * 0.97) + (List_f32Get(_nf0, _nl0, self->_ct, i) * ((3.1 + i))));
+				}
+			} else if (_nr0.compact == 2) {
+				const double *_nd0 = (const double *)_nr0.items;
+				const uint32_t _nl0 = _nr0.length;
+				for (i = 0; i < 8; i++) {
+					h = ((h * 0.97) + (List_f64Get(_nd0, _nl0, self->_ct, i) * ((3.1 + i))));
+				}
+			} else {
+				for (i = 0; i < 8; i++) {
+					h = ((h * 0.97) + (List_getNum(self->_ct, i) * ((3.1 + i))));
+				}
+			}
 		}
 	}
 	return h;
@@ -2362,7 +2379,11 @@ void DisplayObject_renderFiltered(DisplayObject *self, BitmapData *target, Matri
 	int32_t w = 0;
 	int32_t h = 0;
 	bool clipped = false;
+	int32_t soft = 0;
 	int32_t gpuNeedNow = 0;
+	bool singleBlur = false;
+	bool stageBlur = false;
+	int32_t effect = 0;
 	Number key = NAN;
 	Number srcKey = NAN;
 	int32_t cux0 = 0;
@@ -2468,7 +2489,8 @@ void DisplayObject_renderFiltered(DisplayObject *self, BitmapData *target, Matri
 	w = (int32_t)(uint32_t)(((int64_t)ux1 - ux0));
 	h = (int32_t)(uint32_t)(((int64_t)uy1 - uy0));
 	clipped = false;
-	if ((((Number)w * h) > DisplayObject_FILTER_MAX_PIXELS) && DisplayObject_bigBlur((DisplayObject *)self, target, m, ct, fl, n, ux0, uy0, ux1, uy1, px, py, fKey)) {
+	soft = ((((((live >= 2) && (((Number)w * h) >= 49152)) && (target == DisplayObject_layerTarget)) && (GraphicsRaster_shownScale() > 0)) && (GraphicsRaster_shownScale() <= 0.5)) ? DisplayObject_softStep(fl, n) : 1);
+	if ((((soft > 1) || (((Number)w * h) > DisplayObject_FILTER_MAX_PIXELS))) && DisplayObject_bigBlur((DisplayObject *)self, target, m, ct, fl, n, ux0, uy0, ux1, uy1, px, py, fKey, soft)) {
 		return;
 	}
 	if ((((Number)w * h) > DisplayObject_FILTER_MAX_PIXELS) && DisplayObject__inStrips) {
@@ -2501,6 +2523,21 @@ void DisplayObject_renderFiltered(DisplayObject *self, BitmapData *target, Matri
 	}
 	/* can the GPU surfaces take these filters on this target? (scratch surfaces needed, -1: CPU only) */
 	gpuNeedNow = DisplayObject_gpuFilterNeed(target, fl, n);
+	/* A single medium stage blur or a stack of glows can take several */
+	/* frames to bake on the CPU. Keep the original sampling scale and */
+	/* let the existing software path handle a refused surface. */
+	singleBlur = ((n == 1) && as3_is(any_to_inst(List_get(fl, 0)), &BlurFilter_class));
+	/* Large stacks already use bigBlur when suitable. A stack left at */
+	/* full size needs all three surfaces in one 256-square bucket. */
+	stageBlur = ((((((gpuNeedNow > 0) && (((Number)w * h) >= 16384)) && ((singleBlur || (((w <= DisplayObject_PIECE_SMALL) && (h <= DisplayObject_PIECE_SMALL)))))) && (target == DisplayObject_layerTarget)) && (GraphicsRaster_shownScale() > 0)) && (GraphicsRaster_shownScale() <= 0.5));
+	if (stageBlur) {
+		for (effect = 0; effect < n; effect++) {
+			if ((!(as3_is(any_to_inst(List_get(fl, effect)), &BlurFilter_class)) && !(as3_is(any_to_inst(List_get(fl, effect)), &GlowFilter_class))) && !((as3_is(any_to_inst(List_get(fl, effect)), &DropShadowFilter_class) && (n > 1)))) {
+				stageBlur = false;
+				break;
+			}
+		}
+	}
 	/* Compute a translation-invariant key (content + 2x2 matrix + filters) so moving or fading */
 	/* filtered objects reuse _filterBd without re-running the filters. */
 	key = NAN;
@@ -2590,7 +2627,7 @@ void DisplayObject_renderFiltered(DisplayObject *self, BitmapData *target, Matri
 							self->_filterNowKey = locKey;
 							self->_filterNowSince = DisplayObject_layerFrame;
 						}
-						mayBake = ((((int64_t)DisplayObject_layerFrame - self->_filterNowSince) >= DisplayObject_FILTER_STILL) && (DisplayObject__filterMade != DisplayObject_layerFrame));
+						mayBake = ((!stageBlur && (((int64_t)DisplayObject_layerFrame - self->_filterNowSince) >= DisplayObject_FILTER_STILL)) && (DisplayObject__filterMade != DisplayObject_layerFrame));
 						if (mayBake) {
 							DisplayObject__filterMade = DisplayObject_layerFrame;
 						}
@@ -2644,11 +2681,11 @@ void DisplayObject_renderFiltered(DisplayObject *self, BitmapData *target, Matri
 	/* picture with a computable key builds its usual CPU cache once first (`_filterBd`), as on the CPU path; */
 	/* changing keys or unmeasurable contents then take the GPU surfaces. */
 	gpuOk = (gpuNeedNow >= 0);
-	if (((gpuOk && (key == key)) && (self->_filterBd == NULL)) && keepNow) {
+	if ((((gpuOk && !stageBlur) && (key == key)) && (self->_filterBd == NULL)) && keepNow) {
 		gpuOk = false;
 	}
 	/* a clipped one whose picture changed and then stays the same gets its cache again, one object a frame */
-	if ((gpuOk && keepNow) && clipped) {
+	if (((gpuOk && !stageBlur) && keepNow) && clipped) {
 		if (self->_filterNowKey != key) {
 			self->_filterNowKey = key;
 			self->_filterNowSince = DisplayObject_layerFrame;
@@ -2657,7 +2694,7 @@ void DisplayObject_renderFiltered(DisplayObject *self, BitmapData *target, Matri
 			gpuOk = false;
 		}
 	}
-	if (gpuOk && DisplayObject_renderFilteredGpu((DisplayObject *)self, target, m, ct, fl, n, ux0, uy0, w, h, px, py, ((gpuNeedNow > 0) ? gpuNeedNow : 0))) {
+	if (gpuOk && DisplayObject_renderFilteredGpu((DisplayObject *)self, target, m, ct, fl, n, ux0, uy0, w, h, px, py, ((gpuNeedNow > 0) ? gpuNeedNow : 0), 1)) {
 		return;
 	}
 	offX = (m->tx - ux0);
@@ -2720,14 +2757,14 @@ void DisplayObject_renderFiltered(DisplayObject *self, BitmapData *target, Matri
 	}
 }
 
-bool DisplayObject_renderFilteredGpu(DisplayObject *self, BitmapData *target, Matrix *m, ColorTransform *ct, As3List *fl, int32_t n, int32_t ux0, int32_t uy0, int32_t w, int32_t h, int32_t px, int32_t py, int32_t need)
+bool DisplayObject_renderFilteredGpu(DisplayObject *self, BitmapData *target, Matrix *m, ColorTransform *ct, As3List *fl, int32_t n, int32_t ux0, int32_t uy0, int32_t w, int32_t h, int32_t px, int32_t py, int32_t need, int32_t step)
 {
 	AS3_SELF(self);
 	if ((DisplayObject__smallPieces > 0) && (DisplayObject_layerFrame >= DisplayObject__smallUntil)) {
 		DisplayObject__smallPieces = 0;
 	}
 	if (DisplayObject__smallPieces == 0) {
-		if (DisplayObject_renderInPieces((DisplayObject *)self, target, m, ct, fl, n, ux0, uy0, w, h, px, py, need, DisplayObject_PIECE_W)) {
+		if (DisplayObject_renderInPieces((DisplayObject *)self, target, m, ct, fl, n, ux0, uy0, w, h, px, py, need, DisplayObject_PIECE_W, step)) {
 			return true;
 		}
 		/* no video memory for three surfaces of that size: smaller ones, for a while (Big Pixel Racing with the 3D */
@@ -2738,11 +2775,11 @@ bool DisplayObject_renderFilteredGpu(DisplayObject *self, BitmapData *target, Ma
 		DisplayObject__smallPieces = 1;
 		DisplayObject__smallUntil = (int32_t)(uint32_t)(((int64_t)DisplayObject_layerFrame + DisplayObject_SMALL_FRAMES));
 	}
-	return DisplayObject_renderInPieces((DisplayObject *)self, target, m, ct, fl, n, ux0, uy0, w, h, px, py, need, DisplayObject_PIECE_SMALL);
+	return DisplayObject_renderInPieces((DisplayObject *)self, target, m, ct, fl, n, ux0, uy0, w, h, px, py, need, DisplayObject_PIECE_SMALL, step);
 	return false;
 }
 
-bool DisplayObject_renderInPieces(DisplayObject *self, BitmapData *target, Matrix *m, ColorTransform *ct, As3List *fl, int32_t n, int32_t ux0, int32_t uy0, int32_t w, int32_t h, int32_t px, int32_t py, int32_t need, int32_t wide)
+bool DisplayObject_renderInPieces(DisplayObject *self, BitmapData *target, Matrix *m, ColorTransform *ct, As3List *fl, int32_t n, int32_t ux0, int32_t uy0, int32_t w, int32_t h, int32_t px, int32_t py, int32_t need, int32_t wide, int32_t step)
 {
 	int32_t maxW = 0;
 	int32_t maxH = 0;
@@ -2777,7 +2814,7 @@ bool DisplayObject_renderInPieces(DisplayObject *self, BitmapData *target, Matri
 			x1 = AS3_INT(((((int64_t)left + maxW) >= w) ? w : (Number)(((int64_t)((int64_t)left + maxW) - px))));
 			pw = AS3_INT(((((((int64_t)x1 + px) < w) ? (Number)(((int64_t)x1 + px)) : w)) - left));
 			/* (a piece beyond the target shows nothing) */
-			if (((((((int64_t)ux0 + x1) > 0) && (((int64_t)uy0 + y1_) > 0)) && (((int64_t)ux0 + x) < target->width)) && (((int64_t)uy0 + y) < target->height)) && !(DisplayObject_filteredPiece((DisplayObject *)self, target, m, ct, fl, n, (int32_t)(uint32_t)(((int64_t)ux0 + left)), (int32_t)(uint32_t)(((int64_t)uy0 + top)), pw, ph, (int32_t)(uint32_t)(((int64_t)x - left)), (int32_t)(uint32_t)(((int64_t)y - top)), (int32_t)(uint32_t)(((int64_t)x1 - x)), (int32_t)(uint32_t)(((int64_t)y1_ - y)), need))) {
+			if ((((((ux0 + ((Number)x1 * step)) > 0) && ((uy0 + ((Number)y1_ * step)) > 0)) && ((ux0 + ((Number)x * step)) < target->width)) && ((uy0 + ((Number)y * step)) < target->height)) && !(DisplayObject_filteredPiece((DisplayObject *)self, target, m, ct, fl, n, AS3_INT((ux0 + ((Number)left * step))), AS3_INT((uy0 + ((Number)top * step))), pw, ph, AS3_INT(((Number)(((int64_t)x - left)) * step)), AS3_INT(((Number)(((int64_t)y - top)) * step)), AS3_INT(((Number)(((int64_t)x1 - x)) * step)), AS3_INT(((Number)(((int64_t)y1_ - y)) * step)), need, step))) {
 				return false;
 			}
 			x = x1;
@@ -2789,27 +2826,32 @@ bool DisplayObject_renderInPieces(DisplayObject *self, BitmapData *target, Matri
 }
 
 /* one piece: the tree and its filters over pw x ph at (x0, y0) of the target; its part (sx, sy, sw, sh) is shown */
-bool DisplayObject_filteredPiece(DisplayObject *self, BitmapData *target, Matrix *m, ColorTransform *ct, As3List *fl, int32_t n, int32_t x0, int32_t y0_, int32_t pw, int32_t ph, int32_t sx, int32_t sy, int32_t sw, int32_t sh, int32_t need)
+bool DisplayObject_filteredPiece(DisplayObject *self, BitmapData *target, Matrix *m, ColorTransform *ct, As3List *fl, int32_t n, int32_t x0, int32_t y0_, int32_t pw, int32_t ph, int32_t sx, int32_t sy, int32_t sw, int32_t sh, int32_t need, int32_t step)
 {
 	BitmapData *gbuf = NULL;
 	Rectangle *gArea = NULL;
 	Point *gOrigin = NULL;
 	Number savedAlphaG = NAN;
 	As3List *savedCtG = NULL;
+	Matrix *local = NULL;
 	BitmapData *gs1 = NULL;
 	BitmapData *gs2 = NULL;
 	int32_t i = 0;
 	BitmapFilter *f = NULL;
-	BitmapData *_t1;
-	BitmapData *_t2;
-	BitmapData *_t3;
-	Rectangle *_t4;
-	Point *_t5;
-	const BitmapData *_t6;
-	const Matrix *_t7;
-	const ColorTransform *_t8;
-	const char *_t9;
-	const Rectangle *_t10;
+	const BitmapData *_t1;
+	const Matrix *_t2;
+	const ColorTransform *_t3;
+	const char *_t4;
+	const Rectangle *_t5;
+	BitmapData *_t6;
+	BitmapData *_t7;
+	Rectangle *_t8;
+	Point *_t9;
+	const BitmapData *_t10;
+	const Matrix *_t11;
+	const ColorTransform *_t12;
+	const char *_t13;
+	const Rectangle *_t14;
 	AS3_SELF(self);
 	gbuf = GraphicsRaster_filterLayer(target, pw, ph);
 	if (gbuf == NULL) {
@@ -2824,7 +2866,11 @@ bool DisplayObject_filteredPiece(DisplayObject *self, BitmapData *target, Matrix
 	AS3_STORE_FIELD(As3List *, self, self->_ct, NULL);
 	/* the tree is drawn straight into the GPU filter layer: its pictures stay on the GPU (a moving */
 	/* picture is not rasterized again on the CPU every frame through _filterSrcBd, 96 ms at frame 720) */
-	_t1 = gbuf, DisplayObject_renderAlone((DisplayObject *)self, _t1, as3_copy((Matrix[]){{m->a, m->b, m->c, m->d, (m->tx - x0), (m->ty - y0_)}}, sizeof(Matrix)));
+	local = as3_copy((Matrix[]){{m->a, m->b, m->c, m->d, (m->tx - x0), (m->ty - y0_)}}, sizeof(Matrix));
+	if (step > 1) {
+		Matrix_scale((Matrix *)local, ((Number)1 / step), ((Number)1 / step));
+	}
+	DisplayObject_renderAlone((DisplayObject *)self, gbuf, local);
 	DisplayObject_set_alpha((DisplayObject *)self, savedAlphaG);
 	AS3_STORE_FIELD(As3List *, self, self->_ct, savedCtG);
 	/* scratch surfaces only now: nested filtered children have given theirs back (VRAM was short with */
@@ -2838,12 +2884,14 @@ bool DisplayObject_filteredPiece(DisplayObject *self, BitmapData *target, Matrix
 				V_BitmapFilter_applyTo(f, gbuf, gbuf, gArea, gOrigin);
 			}
 		}
-		if ((((sx == 0) && (sy == 0)) && (sw == pw)) && (sh == ph)) {
+		if (step > 1) {
+			_t1 = (const BitmapData *)gbuf, _t2 = (const Matrix *)as3_copy((Matrix[]){{step, 0, 0, step, x0, y0_}}, sizeof(Matrix)), _t3 = (const ColorTransform *)ct, _t4 = DisplayObject_drawBlend((DisplayObject *)self), _t5 = (const Rectangle *)Rectangle_alloc((Number)(((int64_t)x0 + sx)), (Number)(((int64_t)y0_ + sy)), sw, sh), BitmapData_draw((BitmapData *)target, _t1, _t2, _t3, _t4, _t5, true);
+		} else if ((((sx == 0) && (sy == 0)) && (sw == pw)) && (sh == ph)) {
 			DisplayObject_drawFilteredPic((DisplayObject *)self, target, gbuf, x0, y0_, pw, ph, ct);
 		} else if (DisplayObject_plainCt(ct) && DisplayObject_isPlain(DisplayObject_drawBlend((DisplayObject *)self))) {
-			_t2 = target, _t3 = gbuf, _t4 = Rectangle_alloc(sx, sy, sw, sh), _t5 = Point_alloc((Number)(((int64_t)x0 + sx)), (Number)(((int64_t)y0_ + sy))), BitmapData_copyPixels((BitmapData *)_t2, (const BitmapData *)_t3, (*_t4), (*_t5), true);
+			_t6 = target, _t7 = gbuf, _t8 = Rectangle_alloc(sx, sy, sw, sh), _t9 = Point_alloc((Number)(((int64_t)x0 + sx)), (Number)(((int64_t)y0_ + sy))), BitmapData_copyPixels((BitmapData *)_t6, (const BitmapData *)_t7, (*_t8), (*_t9), true);
 		} else {
-			_t6 = (const BitmapData *)gbuf, _t7 = (const Matrix *)as3_copy((Matrix[]){{1, 0, 0, 1, x0, y0_}}, sizeof(Matrix)), _t8 = (const ColorTransform *)ct, _t9 = DisplayObject_drawBlend((DisplayObject *)self), _t10 = (const Rectangle *)Rectangle_alloc((Number)(((int64_t)x0 + sx)), (Number)(((int64_t)y0_ + sy)), sw, sh), BitmapData_draw((BitmapData *)target, _t6, _t7, _t8, _t9, _t10, false);
+			_t10 = (const BitmapData *)gbuf, _t11 = (const Matrix *)as3_copy((Matrix[]){{1, 0, 0, 1, x0, y0_}}, sizeof(Matrix)), _t12 = (const ColorTransform *)ct, _t13 = DisplayObject_drawBlend((DisplayObject *)self), _t14 = (const Rectangle *)Rectangle_alloc((Number)(((int64_t)x0 + sx)), (Number)(((int64_t)y0_ + sy)), sw, sh), BitmapData_draw((BitmapData *)target, _t10, _t11, _t12, _t13, _t14, false);
 		}
 		GraphicsRaster_filterDone(gbuf);
 		return true;
@@ -2904,12 +2952,93 @@ void DisplayObject_drawFilteredPic(DisplayObject *self, BitmapData *target, Bitm
 
 /* the locally baked filtered picture (renderFiltered): bitmap pixels -> local space -> target, with the */
 /* object's present matrix and colour transform */
+int32_t DisplayObject_softStep(As3List *fl, int32_t n)
+{
+	int32_t step = 0;
+	int32_t i = 0;
+	BitmapFilter *f = NULL;
+	GlowFilter *firstGlow = NULL;
+	BlurFilter *blur = NULL;
+	Number wide = NAN;
+	GlowFilter *glow = NULL;
+	/* ADAPTATION: a blur followed only by wide glows, shown at half size or less. */
+	/* In an animated stack the leading blur can reach zero before the glows. */
+	/* For a fine symmetric blur, scale only the width beyond the centre sample. */
+	/* This keeps it active as it crosses two pixels during a fade. */
+	/* A zero axis is intentional for a directional blur. A full-size stack needs three */
+	/* large surfaces or 750 ms on the CPU (Waterlollies, Azahar, 2026-12-26). */
+	step = 0;
+	for (i = 0; i < n; i++) {
+		f = AS3_AS(any_to_inst(List_get(fl, i)), BitmapFilter);
+		if ((f == NULL) || V_BitmapFilter_isNoOp(f)) {
+			continue;
+		}
+		if ((step == 0) && as3_is((void *)f, &GlowFilter_class)) {
+			firstGlow = AS3_AS((void *)f, GlowFilter);
+			/* Keep the fractional edge of a symmetric glow as it fades. */
+			if ((((GlowFilter_get_blurX(firstGlow) < 3) || (GlowFilter_get_blurY(firstGlow) < 3))) && (((GlowFilter_get_blurX(firstGlow) != GlowFilter_get_blurY(firstGlow)) || (GlowFilter_get_blurX(firstGlow) <= 1)))) {
+				return 1;
+			}
+			step = 2;
+		} else if (step == 0) {
+			blur = AS3_AS((void *)f, BlurFilter);
+			if (((blur == NULL) || (((((AS3_NN(BlurFilter *, blur)->blurX != AS3_NN(BlurFilter *, blur)->blurY) || (AS3_NN(BlurFilter *, blur)->blurX <= 1))) && (((((AS3_NN(BlurFilter *, blur)->blurX != 0) && (AS3_NN(BlurFilter *, blur)->blurX <= 2))) || (((AS3_NN(BlurFilter *, blur)->blurY != 0) && (AS3_NN(BlurFilter *, blur)->blurY <= 2)))))))) || (((AS3_NN(BlurFilter *, blur)->blurX == 0) && (AS3_NN(BlurFilter *, blur)->blurY == 0)))) {
+				return 1;
+			}
+			/* A multi-pass blur retains two samples per axis at quarter scale. */
+			wide = ((AS3_NN(BlurFilter *, blur)->quality >= 2) ? 8 : 16);
+			step = (((AS3_NN(BlurFilter *, blur)->blurX >= wide) && (AS3_NN(BlurFilter *, blur)->blurY >= wide)) ? 4 : 2);
+		} else {
+			glow = AS3_AS((void *)f, GlowFilter);
+			/* At half resolution three pixels still give the glow a 1.5 pixel kernel. */
+			/* A zero-radius glow can still tint the source. Keep the pass with */
+			/* its original strength instead of promoting the entire stack. */
+			if ((glow == NULL) || (((((GlowFilter_get_blurX(glow) != 0) || (GlowFilter_get_blurY(glow) != 0))) && (((GlowFilter_get_blurX(glow) < 3) || (GlowFilter_get_blurY(glow) < 3)))))) {
+				return 1;
+			}
+			if ((GlowFilter_get_blurX(glow) < 16) || (GlowFilter_get_blurY(glow) < 16)) {
+				step = 2;
+			}
+		}
+	}
+	return step;
+	return 0;
+}
+
+BitmapFilter *DisplayObject_smallerFilter(BitmapFilter *f, int32_t k)
+{
+	BlurFilter *blur = NULL;
+	Number narrow = NAN;
+	GlowFilter *glow = NULL;
+	Number gx = NAN;
+	Number gy = NAN;
+	blur = AS3_AS((void *)f, BlurFilter);
+	if (blur != NULL) {
+		if (((AS3_NN(BlurFilter *, blur)->blurX == AS3_NN(BlurFilter *, blur)->blurY) && (AS3_NN(BlurFilter *, blur)->blurX > 1)) && (AS3_NN(BlurFilter *, blur)->blurX < 3)) {
+			narrow = (1 + ((Number)((AS3_NN(BlurFilter *, blur)->blurX - 1)) / 4));
+			return (BitmapFilter *)BlurFilter_new(narrow, narrow, AS3_NN(BlurFilter *, blur)->quality);
+		}
+		return (BitmapFilter *)BlurFilter_new(((Number)(AS3_NN(BlurFilter *, blur)->blurX) / k), ((Number)(AS3_NN(BlurFilter *, blur)->blurY) / k), AS3_NN(BlurFilter *, blur)->quality);
+	}
+	glow = AS3_AS((void *)f, GlowFilter);
+	if (glow != NULL) {
+		gx = ((Number)(GlowFilter_get_blurX(glow)) / k);
+		gy = ((Number)(GlowFilter_get_blurY(glow)) / k);
+		if (((GlowFilter_get_blurX(glow) == GlowFilter_get_blurY(glow)) && (GlowFilter_get_blurX(glow) > 1)) && (GlowFilter_get_blurX(glow) < 3)) {
+			gx = (gy = (1 + ((Number)((GlowFilter_get_blurX(glow) - 1)) / (((Number)k * k)))));
+		}
+		return (BitmapFilter *)GlowFilter_new(GlowFilter_get_color(glow), GlowFilter_get_alpha(glow), gx, gy, GlowFilter_get_strength(glow), GlowFilter_get_quality(glow), AS3_NN(GlowFilter *, glow)->inner, AS3_NN(GlowFilter *, glow)->knockout);
+	}
+	return f;
+	return NULL;
+}
+
 /* The blur of an object that is too large to be filtered at its size (FILTER_MAX_PIXELS), also where only a part of it is in the */
 /* target: on GPU surfaces while it changes, else in a picture of half or a quarter of its size, drawn back large and smooth, kept */
 /* while nothing changes. ADAPTATION: a blur hides what the smaller picture has lost; one too fine for that (under 4 of its pixels, */
 /* at half the size under 3 of the object's: such a stage is shown at about half its size anyway) is not taken (false). A colour matrix looks at one pixel only: beside a blur it is taken in the small picture, alone at full size where */
-/* there is room for it. Other filters are not. The YuYu's title was drawn sharp, the Dashkin's scenes bright (T_BigBlur, 2026-12-24) */
-bool DisplayObject_bigBlur(DisplayObject *self, BitmapData *target, Matrix *m, ColorTransform *ct, As3List *fl, int32_t n, int32_t ux0, int32_t uy0, int32_t ux1, int32_t uy1, int32_t px, int32_t py, Number fKey)
+/* there is room for it. Only softStep also takes glows. The YuYu's title was drawn sharp, the Dashkin's scenes bright (T_BigBlur, 2026-12-24) */
+bool DisplayObject_bigBlur(DisplayObject *self, BitmapData *target, Matrix *m, ColorTransform *ct, As3List *fl, int32_t n, int32_t ux0, int32_t uy0, int32_t ux1, int32_t uy1, int32_t px, int32_t py, Number fKey, int32_t soft)
 {
 	Number least = NAN;
 	int32_t i = 0;
@@ -2930,10 +3059,17 @@ bool DisplayObject_bigBlur(DisplayObject *self, BitmapData *target, Matrix *m, C
 	Number key = NAN;
 	bool bad = false;
 	int32_t need = 0;
+	bool stageBlur = false;
+	int32_t stride = 0;
+	As3List *reduced = NULL;
+	bool stageColor = false;
 	int32_t tx0 = 0;
 	int32_t ty0 = 0;
 	int32_t sw = 0;
 	int32_t sh = 0;
+	int32_t scratch = 0;
+	As3List *small = NULL;
+	As3List *third = NULL;
 	Rectangle *all = NULL;
 	Number wasAlpha = NAN;
 	As3List *wasCt = NULL;
@@ -2948,14 +3084,33 @@ bool DisplayObject_bigBlur(DisplayObject *self, BitmapData *target, Matrix *m, C
 	int32_t _t9;
 	int32_t _t10;
 	int32_t _t11;
-	BitmapData *_t12;
+	int32_t _t12;
 	BitmapData *_t13;
-	BitmapData *_t14;
-	Rectangle *_t15;
-	const BitmapData *_t16;
-	const Matrix *_t17;
-	const ColorTransform *_t18;
-	const char *_t19;
+	Matrix *_t14;
+	ColorTransform *_t15;
+	As3List *_t16;
+	int32_t _t17;
+	int32_t _t18;
+	int32_t _t19;
+	int32_t _t20;
+	int32_t _t21;
+	BitmapData *_t22;
+	Matrix *_t23;
+	ColorTransform *_t24;
+	As3List *_t25;
+	int32_t _t26;
+	int32_t _t27;
+	int32_t _t28;
+	int32_t _t29;
+	int32_t _t30;
+	BitmapData *_t31;
+	BitmapData *_t32;
+	BitmapData *_t33;
+	Rectangle *_t34;
+	const BitmapData *_t35;
+	const Matrix *_t36;
+	const ColorTransform *_t37;
+	const char *_t38;
 	AS3_SELF(self);
 	least = 1000;
 	for (i = 0; i < n; i++) {
@@ -2965,7 +3120,7 @@ bool DisplayObject_bigBlur(DisplayObject *self, BitmapData *target, Matrix *m, C
 		}
 		blur = AS3_AS((void *)f, BlurFilter);
 		if (blur == NULL) {
-			if (!(as3_is((void *)f, &ColorMatrixFilter_class))) {
+			if ((soft == 1) && !(as3_is((void *)f, &ColorMatrixFilter_class))) {
 				return false;
 			}
 			continue;
@@ -3005,8 +3160,14 @@ bool DisplayObject_bigBlur(DisplayObject *self, BitmapData *target, Matrix *m, C
 			k = AS3_INT(((Number)k * 2));
 		}
 	}
-	if ((k > 1) && (least < (((k == 2) ? 3 : ((Number)4 * k))))) {
-		/* (at half its size a blur of 3 still is one of a pixel and a half, T_BigBlur) */
+	if (soft > 1) {
+		if (k > soft) {
+			return false;
+		}
+		k = soft;
+	}
+	/* Restrict the lower threshold to the small stage stack selected above. */
+	if ((k > 1) && (least < (((k == 2) ? (((soft == 2) ? 1 : 3)) : ((soft == 4) ? 8 : ((Number)4 * k)))))) {
 		return false;
 	}
 	/* (from a whole pixel of the smaller picture on: an edge on half a pixel is rounded there, one pixel or more beside its place) */
@@ -3036,7 +3197,7 @@ bool DisplayObject_bigBlur(DisplayObject *self, BitmapData *target, Matrix *m, C
 	if ((!bad && (self->_filterLocBd != NULL)) && (self->_filterLocKey == key)) {
 		k = AS3_INT(Math_round(((Number)1 / self->_filterLocScale)));
 	} else {
-		if (((least == 1000) && (((Number)w * h) <= DisplayObject_FILTER_WHOLE_MAX_PIXELS)) && NativePicture_roomFor(w, h)) {
+		if ((((soft == 1) && (least == 1000)) && (((Number)w * h) <= DisplayObject_FILTER_WHOLE_MAX_PIXELS)) && NativePicture_roomFor(w, h)) {
 			k = 1;
 		}
 		/* (standing still for FILTER_STILL frames, one object a frame, as in renderFiltered: a cartoon is drawn anew in every */
@@ -3045,18 +3206,65 @@ bool DisplayObject_bigBlur(DisplayObject *self, BitmapData *target, Matrix *m, C
 			self->_filterNowKey = key;
 			self->_filterNowSince = DisplayObject_layerFrame;
 		}
-		if ((((int64_t)DisplayObject_layerFrame - self->_filterNowSince) >= DisplayObject_FILTER_STILL) && (DisplayObject__filterMade != DisplayObject_layerFrame)) {
+		need = DisplayObject_gpuFilterNeed(target, fl, n);
+		stageBlur = ((((((((((need >= 0) && (soft == 1)) && !whole) && (n == 1)) && (least < 1000)) && (k > 1)) && (((Number)w * h) >= (((Number)65536 * k) * k))) && (target == DisplayObject_layerTarget)) && (GraphicsRaster_shownScale() > 0)) && (GraphicsRaster_shownScale() <= 0.5));
+		/* Keep the scale of the cached path for large backdrops. Share overlap between */
+		/* neighbouring pieces, with one extra tap for bilinear sampling. */
+		if (stageBlur && (k == 2)) {
+			/* ADAPTATION: fit a broad backdrop in one surface when at least four */
+			/* blur samples remain. A second pass over the same tree missed the frame budget. */
+			stride = ((((((least >= 12) && (GraphicsRaster_shownScale() <= 0.42)) && (w < ((Number)3 * DisplayObject_PIECE_SMALL))) && (h < ((Number)3 * DisplayObject_PIECE_SMALL))) && (((w > ((Number)2 * DisplayObject_PIECE_SMALL)) || (h > ((Number)2 * DisplayObject_PIECE_SMALL))))) ? 3 : k);
+			reduced = LIST(any_obj(DisplayObject_smallerFilter(AS3_AS(any_to_inst(List_get(fl, 0)), BitmapFilter), stride)));
+			if (_t3 = target, _t4 = m, _t5 = ct, _t6 = reduced, _t7 = x0, _t8 = y0_, _t9 = AS3_INT(ceil(((Number)w / stride))), _t10 = AS3_INT(ceil(((Number)h / stride))), _t11 = AS3_INT((ceil(((Number)px / stride)) + 1)), _t12 = AS3_INT((ceil(((Number)py / stride)) + 1)), DisplayObject_renderFilteredGpu((DisplayObject *)self, _t3, _t4, _t5, _t6, 1, _t7, _t8, _t9, _t10, _t11, _t12, need, stride)) {
+				return true;
+			}
+		}
+		/* An alpha-preserving colour matrix needs no additional scratch surfaces. */
+		/* Keep a stage-sized one on the same GPU path after the stillness */
+		/* threshold. Baking it then also forces its filtered children to the CPU. */
+		stageColor = ((((((((need == 0) && !whole) && (n == 1)) && as3_is(any_to_inst(List_get(fl, 0)), &ColorMatrixFilter_class)) && (target == DisplayObject_layerTarget)) && (((Number)w * h) > DisplayObject_FILTER_MAX_PIXELS)) && (GraphicsRaster_shownScale() > 0)) && (GraphicsRaster_shownScale() <= 0.5));
+		if (((!stageBlur && !stageColor) && (((int64_t)DisplayObject_layerFrame - self->_filterNowSince) >= DisplayObject_FILTER_STILL)) && (DisplayObject__filterMade != DisplayObject_layerFrame)) {
 			DisplayObject__filterMade = DisplayObject_layerFrame;
 		} else {
-			need = DisplayObject_gpuFilterNeed(target, fl, n);
 			tx0 = AS3_INT(Math_max(x0, 0));
 			ty0 = AS3_INT(Math_max(y0_, 0));
-			if ((need >= 0) && (_t3 = target, _t4 = m, _t5 = ct, _t6 = fl, _t7 = n, _t8 = tx0, _t9 = ty0, _t10 = AS3_INT((Math_min((Number)(((int64_t)x0 + w)), target->width) - tx0)), _t11 = AS3_INT((Math_min((Number)(((int64_t)y0_ + h)), target->height) - ty0)), DisplayObject_renderFilteredGpu((DisplayObject *)self, _t3, _t4, _t5, _t6, _t7, _t8, _t9, _t10, _t11, px, py, need))) {
+			if (((soft == 1) && (need >= 0)) && (_t13 = target, _t14 = m, _t15 = ct, _t16 = fl, _t17 = n, _t18 = tx0, _t19 = ty0, _t20 = AS3_INT((Math_min((Number)(((int64_t)x0 + w)), target->width) - tx0)), _t21 = AS3_INT((Math_min((Number)(((int64_t)y0_ + h)), target->height) - ty0)), DisplayObject_renderFilteredGpu((DisplayObject *)self, _t13, _t14, _t15, _t16, _t17, _t18, _t19, _t20, _t21, px, py, need, 1))) {
 				return true;
 			}
 		}
 		sw = AS3_INT(ceil(((Number)w / k)));
 		sh = AS3_INT(ceil(((Number)h / k)));
+		if (((soft > 1) && (sw < DisplayObject_PIECE_SMALL)) && (sh < DisplayObject_PIECE_SMALL)) {
+			scratch = DisplayObject_gpuFilterNeed(target, fl, n);
+			if (scratch >= 0) {
+				small = List_new();
+				for (i = 0; i < n; i++) {
+					f = AS3_AS(any_to_inst(List_get(fl, i)), BitmapFilter);
+					if ((f != NULL) && !(V_BitmapFilter_isNoOp(f))) {
+						List_push(AS3_NN(As3List *, small), any_obj(DisplayObject_smallerFilter(f, k)));
+					}
+				}
+				/* One extra cleared texel for smoothing. If VRAM is full use the same scale below. */
+				if (DisplayObject_filteredPiece((DisplayObject *)self, target, m, ct, small, (int32_t)(List_length(AS3_NN(As3List *, small))), x0, y0_, (int32_t)(uint32_t)(((int64_t)sw + 1)), (int32_t)(uint32_t)(((int64_t)sh + 1)), 0, 0, w, h, scratch, k)) {
+					return true;
+				}
+				/* ADAPTATION: with only 128-square surfaces left, keep a soft */
+				/* stack on the GPU if a third-scale copy still fits. The */
+				/* original half-size CPU path remains the last resort. */
+				if (((((k == 2) && (((sw >= 128) || (sh >= 128)))) && (w <= 381)) && (h <= 381)) && (GraphicsRaster_shownScale() <= 0.42)) {
+					third = List_new();
+					for (i = 0; i < n; i++) {
+						f = AS3_AS(any_to_inst(List_get(fl, i)), BitmapFilter);
+						if ((f != NULL) && !(V_BitmapFilter_isNoOp(f))) {
+							List_push(AS3_NN(As3List *, third), any_obj(DisplayObject_smallerFilter(f, 3)));
+						}
+					}
+					if (_t22 = target, _t23 = m, _t24 = ct, _t25 = third, _t26 = (int32_t)(List_length(AS3_NN(As3List *, third))), _t27 = x0, _t28 = y0_, _t29 = AS3_INT((ceil(((Number)w / 3)) + 1)), _t30 = AS3_INT((ceil(((Number)h / 3)) + 1)), DisplayObject_filteredPiece((DisplayObject *)self, _t22, _t23, _t24, _t25, _t26, _t27, _t28, _t29, _t30, 0, 0, w, h, scratch, 3)) {
+						return true;
+					}
+				}
+			}
+		}
 		if (((self->_filterLocBd == NULL) || (self->_filterLocBd->width != sw)) || (self->_filterLocBd->height != sh)) {
 			AS3_STORE_FIELD(BitmapData *, self, self->_filterLocBd, BitmapData_new(sw, sh, true, 0));
 		}
@@ -3066,7 +3274,7 @@ bool DisplayObject_bigBlur(DisplayObject *self, BitmapData *target, Matrix *m, C
 		wasCt = self->_ct;
 		DisplayObject_set_alpha((DisplayObject *)self, 1);
 		AS3_STORE_FIELD(As3List *, self, self->_ct, NULL);
-		_t12 = self->_filterLocBd, DisplayObject_renderAlone((DisplayObject *)self, _t12, as3_copy((Matrix[]){{((Number)m->a / k), ((Number)m->b / k), ((Number)m->c / k), ((Number)m->d / k), ((Number)((m->tx - x0)) / k), ((Number)((m->ty - y0_)) / k)}}, sizeof(Matrix)));
+		_t31 = self->_filterLocBd, DisplayObject_renderAlone((DisplayObject *)self, _t31, as3_copy((Matrix[]){{((Number)m->a / k), ((Number)m->b / k), ((Number)m->c / k), ((Number)m->d / k), ((Number)((m->tx - x0)) / k), ((Number)((m->ty - y0_)) / k)}}, sizeof(Matrix)));
 		DisplayObject_set_alpha((DisplayObject *)self, wasAlpha);
 		AS3_STORE_FIELD(As3List *, self, self->_ct, wasCt);
 		for (i = 0; i < n; i++) {
@@ -3074,16 +3282,13 @@ bool DisplayObject_bigBlur(DisplayObject *self, BitmapData *target, Matrix *m, C
 			if ((f == NULL) || V_BitmapFilter_isNoOp(f)) {
 				continue;
 			}
-			blur = AS3_AS((void *)f, BlurFilter);
-			if (blur != NULL) {
-				f = (BitmapFilter *)BlurFilter_new(((Number)(AS3_NN(BlurFilter *, blur)->blurX) / k), ((Number)(AS3_NN(BlurFilter *, blur)->blurY) / k), AS3_NN(BlurFilter *, blur)->quality);
-			}
-			_t13 = self->_filterLocBd, _t14 = self->_filterLocBd, _t15 = all, V_BitmapFilter_applyTo(f, _t13, _t14, _t15, Point_alloc(0, 0));
+			f = DisplayObject_smallerFilter(f, k);
+			_t32 = self->_filterLocBd, _t33 = self->_filterLocBd, _t34 = all, V_BitmapFilter_applyTo(f, _t32, _t33, _t34, Point_alloc(0, 0));
 		}
 		self->_filterLocKey = (bad ? NAN : key);
 		self->_filterLocScale = ((Number)1 / k);
 	}
-	_t16 = (const BitmapData *)self->_filterLocBd, _t17 = (const Matrix *)as3_copy((Matrix[]){{k, 0, 0, k, x0, y0_}}, sizeof(Matrix)), _t18 = (const ColorTransform *)ct, _t19 = DisplayObject_drawBlend((DisplayObject *)self), BitmapData_draw((BitmapData *)target, _t16, _t17, _t18, _t19, NULL, true);
+	_t35 = (const BitmapData *)self->_filterLocBd, _t36 = (const Matrix *)as3_copy((Matrix[]){{k, 0, 0, k, x0, y0_}}, sizeof(Matrix)), _t37 = (const ColorTransform *)ct, _t38 = DisplayObject_drawBlend((DisplayObject *)self), BitmapData_draw((BitmapData *)target, _t35, _t36, _t37, _t38, NULL, true);
 	return true;
 	return false;
 }
@@ -3991,6 +4196,41 @@ uint32_t DisplayObject_shownLook(void)
 	DisplayObject__shownSeen = now;
 	return now;
 	return 0;
+}
+
+/* A Bitmap can change source without changing dimensions, smoothing or */
+/* pixel generation. A cached ancestor cannot infer that from sigOf(). */
+/* Walk the same parent / button-state chain as the bounds tracker. */
+void DisplayObject_bitmapSourceChanged(DisplayObject *self)
+{
+	DisplayObject *p = NULL;
+	AS3_SELF(self);
+	for (p = self; p != NULL; p = DisplayObject_over((DisplayObject *)p)) {
+		if (AS3_NN(DisplayObject *, p)->_keeps) {
+			DisplayObject_forgetBitmapLayers((DisplayObject *)p);
+		}
+		/* A sibling used as a mask also contributes to its owner's layer. */
+		if ((AS3_NN(DisplayObject *, p)->_maskOwner != NULL) && AS3_NN(DisplayObject *, AS3_NN(DisplayObject *, p)->_maskOwner)->_keeps) {
+			DisplayObject_forgetBitmapLayers((DisplayObject *)(AS3_NN(DisplayObject *, p)->_maskOwner));
+		}
+	}
+}
+
+void DisplayObject_forgetBitmapLayers(DisplayObject *self)
+{
+	AS3_SELF(self);
+	if (self->_keptFrame == DisplayObject_layerFrame) {
+		/* Commands already recorded can still read these pictures. */
+		DisplayObject_dropLayers((DisplayObject *)self);
+	} else {
+		/* Reuse the storage, never the previous pixels. */
+		self->_clipMade = NAN;
+		self->_filterKey = NAN;
+		self->_filterSrcKey = NAN;
+		self->_filterLocKey = NAN;
+	}
+	self->_filterLocSeen = NAN;
+	self->_filterNowKey = NAN;
 }
 
 /* was nothing written since `stamp` that can move this object's bounds: only numbers of objects that are neither above nor */
