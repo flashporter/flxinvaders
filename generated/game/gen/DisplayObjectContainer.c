@@ -3,6 +3,7 @@
 
 Any DisplayObjectContainer_takesMouse = {.tag = ANY_T_NULL};
 Any DisplayObjectContainer_areaOf = {.tag = ANY_T_NULL};
+SwfPlace *DisplayObjectContainer_arriving;
 int32_t DisplayObjectContainer_STILL_LEAST = 6;
 int32_t DisplayObjectContainer_STILL_TURNS = 240;
 
@@ -358,11 +359,18 @@ void DisplayObjectContainer_adoptDocument(DisplayObjectContainer *self, DisplayO
 	(DisplayObjectContainer *)as3_shown_ptr(AS3_NN(DisplayObject *, child), AS3_STORE_FIELD(DisplayObjectContainer *, AS3_NN(DisplayObject *, child), AS3_NN(DisplayObject *, child)->_parent, self));
 }
 
-/* a timeline-placed symbol joins its container while its constructor is made (DisplayObject.adoptingParent, */
-/* SwfTimeline.create): no events until SwfClip.insert puts it at its depth */
 void DisplayObjectContainer_adoptTimeline(DisplayObjectContainer *self, DisplayObject *child)
 {
+	SwfPlace *e = NULL;
 	AS3_SELF(self);
+	e = DisplayObjectContainer_arriving;
+	DisplayObjectContainer_arriving = NULL;
+	if (e != NULL) {
+		as3_shown_num(&AS3_NN(DisplayObject *, child)->x, offsetof(DisplayObject, x), AS3_NN(SwfPlace *, e)->tx);
+		as3_shown_num(&AS3_NN(DisplayObject *, child)->y, offsetof(DisplayObject, y), AS3_NN(SwfPlace *, e)->ty);
+		/* (past the class's own setters: its constructor has not made what they use) */
+		DisplayObject_placeEarly((DisplayObject *)child, AS3_NN(SwfPlace *, e)->a, AS3_NN(SwfPlace *, e)->b, AS3_NN(SwfPlace *, e)->c, AS3_NN(SwfPlace *, e)->d);
+	}
 	List_push(AS3_NN(As3List *, self->_children), any_obj(child));
 	DisplayObjectContainer_childListChanged((DisplayObjectContainer *)self);
 	(DisplayObjectContainer *)as3_shown_ptr(AS3_NN(DisplayObject *, child), AS3_STORE_FIELD(DisplayObjectContainer *, AS3_NN(DisplayObject *, child), AS3_NN(DisplayObject *, child)->_parent, self));

@@ -2691,6 +2691,13 @@ static Any thunk_DisplayObject_urgent(void *self, int argc, const Any *argv)
 	return any_bool(DisplayObject_urgent());
 }
 
+static Any thunk_DisplayObject_placeEarly(void *self, int argc, const Any *argv)
+{
+	(void)self, (void)argc, (void)argv;
+	DisplayObject_placeEarly((DisplayObject *)self, (argc > 0 ? any_to_num(argv[0]) : any_to_num(ANY_UNDEF)), (argc > 1 ? any_to_num(argv[1]) : any_to_num(ANY_UNDEF)), (argc > 2 ? any_to_num(argv[2]) : any_to_num(ANY_UNDEF)), (argc > 3 ? any_to_num(argv[3]) : any_to_num(ANY_UNDEF)));
+	return ANY_UNDEF;
+}
+
 static Any thunk_DisplayObject_programErrorEvents(void *self, int argc, const Any *argv)
 {
 	(void)self, (void)argc, (void)argv;
@@ -2860,6 +2867,13 @@ static Any thunk_DisplayObject_set_rotation(void *self, int argc, const Any *arg
 {
 	(void)self, (void)argc, (void)argv;
 	DisplayObject_set_rotation((DisplayObject *)self, (argc > 0 ? any_to_num(argv[0]) : any_to_num(ANY_UNDEF)));
+	return ANY_UNDEF;
+}
+
+static Any thunk_DisplayObject_turn(void *self, int argc, const Any *argv)
+{
+	(void)self, (void)argc, (void)argv;
+	DisplayObject_turn((DisplayObject *)self, (argc > 0 ? any_to_num(argv[0]) : any_to_num(ANY_UNDEF)));
 	return ANY_UNDEF;
 }
 
@@ -3852,6 +3866,7 @@ static const As3MethodInfo methods_DisplayObject[] = {
 	{"dropPictures", (void *)DisplayObject_dropPictures, thunk_DisplayObject_dropPictures, false, 0, 'o'},
 	{"keepsLayers", (void *)DisplayObject_keepsLayers, thunk_DisplayObject_keepsLayers, false, 0, 'o'},
 	{"urgent", (void *)DisplayObject_urgent, thunk_DisplayObject_urgent, true, 0, 0},
+	{"placeEarly", (void *)DisplayObject_placeEarly, thunk_DisplayObject_placeEarly, false, 4, 'o'},
 	{"programErrorEvents", (void *)DisplayObject_programErrorEvents, thunk_DisplayObject_programErrorEvents, true, 0, 0},
 	{"get_loaderInfo", (void *)DisplayObject_get_loaderInfo, thunk_DisplayObject_get_loaderInfo, false, 0, 0},
 	{"isBroadcast", (void *)DisplayObject_isBroadcast, thunk_DisplayObject_isBroadcast, true, 1, 0},
@@ -3879,6 +3894,7 @@ static const As3MethodInfo methods_DisplayObject[] = {
 	{"get_root", (void *)DisplayObject_get_root, thunk_DisplayObject_get_root, false, 0, 0},
 	{"get_rotation", (void *)DisplayObject_get_rotation, thunk_DisplayObject_get_rotation, false, 0, 0},
 	{"set_rotation", (void *)DisplayObject_set_rotation, thunk_DisplayObject_set_rotation, false, 1, 0},
+	{"turn", (void *)DisplayObject_turn, thunk_DisplayObject_turn, false, 1, 'p'},
 	{"clearSkew", (void *)DisplayObject_clearSkew, thunk_DisplayObject_clearSkew, false, 0, 0},
 	{"setMatrix2x2", (void *)DisplayObject_setMatrix2x2, thunk_DisplayObject_setMatrix2x2, false, 4, 0},
 	{"localMatrix", (void *)DisplayObject_localMatrix, thunk_DisplayObject_localMatrix, false, 0, 0},
@@ -4287,6 +4303,7 @@ static const As3FieldInfo fields_DisplayObjectContainer[] = {
 	{"passedUp", 'b', 0, offsetof(DisplayObjectContainer, passedUp), NULL, 'p', NULL},
 	{"takesMouse", 'a', 0, 0, &DisplayObjectContainer_takesMouse, 0, NULL},
 	{"areaOf", 'a', 0, 0, &DisplayObjectContainer_areaOf, 0, NULL},
+	{"arriving", 'o', 0, 0, &DisplayObjectContainer_arriving, 'o', NULL},
 	{"_outline", 'o', 0, offsetof(DisplayObjectContainer, _outline), NULL, 'p', NULL},
 	{"_outlineAt", 'u', 0, offsetof(DisplayObjectContainer, _outlineAt), NULL, 'p', NULL},
 	{"STILL_LEAST", 'i', 0, 0, &DisplayObjectContainer_STILL_LEAST, 'p', NULL},
@@ -13880,6 +13897,12 @@ static Any thunk_SwfCharacter_announce(void *self, int argc, const Any *argv)
 	return ANY_UNDEF;
 }
 
+static Any thunk_SwfCharacter_lost(void *self, int argc, const Any *argv)
+{
+	(void)self, (void)argc, (void)argv;
+	return any_bool(SwfCharacter_lost((argc > 0 ? ((BitmapData *)any_to_obj(argv[0])) : ((BitmapData *)any_to_obj(ANY_UNDEF)))));
+}
+
 static Any thunk_SwfCharacter_away(void *self, int argc, const Any *argv)
 {
 	(void)self, (void)argc, (void)argv;
@@ -14091,6 +14114,7 @@ static const As3MethodInfo methods_SwfCharacter[] = {
 	{"tile", (void *)SwfCharacter_tile, thunk_SwfCharacter_tile, false, 1, 0},
 	{"soon", (void *)SwfCharacter_soon, thunk_SwfCharacter_soon, false, 1, 0},
 	{"announce", (void *)SwfCharacter_announce, thunk_SwfCharacter_announce, false, 2, 0},
+	{"lost", (void *)SwfCharacter_lost, thunk_SwfCharacter_lost, true, 1, 'p'},
 	{"away", (void *)SwfCharacter_away, thunk_SwfCharacter_away, false, 1, 'p'},
 	{"now", (void *)SwfCharacter_now, thunk_SwfCharacter_now, false, 0, 0},
 	{"promoteVisible", (void *)SwfCharacter_promoteVisible, thunk_SwfCharacter_promoteVisible, false, 5, 0},
@@ -14660,6 +14684,12 @@ static Any thunk_SwfTimeline_soon(void *self, int argc, const Any *argv)
 	return ANY_UNDEF;
 }
 
+static Any thunk_SwfTimeline_createPlaced(void *self, int argc, const Any *argv)
+{
+	(void)self, (void)argc, (void)argv;
+	return any_obj(SwfTimeline_createPlaced((argc > 0 ? AS3_ANY_TO(SwfPlace *, argv[0], &SwfPlace_class) : AS3_ANY_TO(SwfPlace *, ANY_UNDEF, &SwfPlace_class)), (argc > 1 ? AS3_ANY_TO(DisplayObjectContainer *, argv[1], &DisplayObjectContainer_class) : AS3_ANY_TO(DisplayObjectContainer *, ANY_UNDEF, &DisplayObjectContainer_class))));
+}
+
 static Any thunk_SwfTimeline_create(void *self, int argc, const Any *argv)
 {
 	(void)self, (void)argc, (void)argv;
@@ -14787,6 +14817,7 @@ static const As3MethodInfo methods_SwfTimeline[] = {
 	{"readAgain", (void *)SwfTimeline_readAgain, thunk_SwfTimeline_readAgain, true, 1, 0},
 	{"open", (void *)SwfTimeline_open, thunk_SwfTimeline_open, true, 2, 'p'},
 	{"soon", (void *)SwfTimeline_soon, thunk_SwfTimeline_soon, true, 3, 0},
+	{"createPlaced", (void *)SwfTimeline_createPlaced, thunk_SwfTimeline_createPlaced, true, 2, 0},
 	{"create", (void *)SwfTimeline_create, thunk_SwfTimeline_create, true, 2, 0},
 	{"state", (void *)SwfTimeline_state, thunk_SwfTimeline_state, true, 1, 'p'},
 	{"textField", (void *)SwfTimeline_textField, thunk_SwfTimeline_textField, true, 1, 'p'},
@@ -17926,8 +17957,8 @@ const As3ClassInfo As3_reflect[] = {
 	{&CubeTexture_class, fields_CubeTexture, 2, methods_CubeTexture, 6, 0, CubeTexture_static_init},
 	{&Date_class, fields_Date, 4, methods_Date, 101, (uint32_t)offsetof(Date, _dyn), Date_static_init},
 	{&DebugPathDisplay_class, fields_DebugPathDisplay, 1, methods_DebugPathDisplay, 7, 0, DebugPathDisplay_static_init},
-	{&DisplayObject_class, fields_DisplayObject, 184, methods_DisplayObject, 167, 0, DisplayObject_static_init},
-	{&DisplayObjectContainer_class, fields_DisplayObjectContainer, 12, methods_DisplayObjectContainer, 43, 0, DisplayObjectContainer_static_init},
+	{&DisplayObject_class, fields_DisplayObject, 184, methods_DisplayObject, 169, 0, DisplayObject_static_init},
+	{&DisplayObjectContainer_class, fields_DisplayObjectContainer, 13, methods_DisplayObjectContainer, 43, 0, DisplayObjectContainer_static_init},
 	{&DropShadowFilter_class, fields_DropShadowFilter, 11, methods_DropShadowFilter, 26, 0, DropShadowFilter_static_init},
 	{&EOFError_class, NULL, 0, methods_EOFError, 1, (uint32_t)offsetof(EOFError, _dyn), EOFError_static_init},
 	{&Endian_class, fields_Endian, 2, methods_Endian, 1, 0, Endian_static_init},
@@ -18050,7 +18081,7 @@ const As3ClassInfo As3_reflect[] = {
 	{&StaticText_class, fields_StaticText, 1, methods_StaticText, 5, 0, StaticText_static_init},
 	{&StatusEvent_class, fields_StatusEvent, 3, methods_StatusEvent, 2, 0, StatusEvent_static_init},
 	{&StyleSheet_class, fields_StyleSheet, 1, methods_StyleSheet, 14, (uint32_t)offsetof(StyleSheet, _dyn), StyleSheet_static_init},
-	{&SwfCharacter_class, fields_SwfCharacter, 86, methods_SwfCharacter, 26, 0, SwfCharacter_static_init},
+	{&SwfCharacter_class, fields_SwfCharacter, 86, methods_SwfCharacter, 27, 0, SwfCharacter_static_init},
 	{&SwfChunk_class, fields_SwfChunk, 11, methods_SwfChunk, 1, 0, SwfChunk_static_init},
 	{&SwfClip_class, fields_SwfClip, 31, methods_SwfClip, 17, 0, SwfClip_static_init},
 	{&SwfFilter_class, NULL, 0, methods_SwfFilter, 2, 0, SwfFilter_static_init},
@@ -18059,7 +18090,7 @@ const As3ClassInfo As3_reflect[] = {
 	{&SwfPlace_class, fields_SwfPlace, 19, methods_SwfPlace, 1, 0, SwfPlace_static_init},
 	{&SwfShape_class, fields_SwfShape, 1, methods_SwfShape, 14, 0, SwfShape_static_init},
 	{&SwfStream_class, fields_SwfStream, 5, methods_SwfStream, 4, 0, SwfStream_static_init},
-	{&SwfTimeline_class, fields_SwfTimeline, 19, methods_SwfTimeline, 26, 0, SwfTimeline_static_init},
+	{&SwfTimeline_class, fields_SwfTimeline, 19, methods_SwfTimeline, 27, 0, SwfTimeline_static_init},
 	{&SwfVideo_class, fields_SwfVideo, 2, methods_SwfVideo, 7, 0, SwfVideo_static_init},
 	{&System_class, fields_System, 1, methods_System, 15, 0, System_static_init},
 	{&TextEvent_class, fields_TextEvent, 3, methods_TextEvent, 2, 0, TextEvent_static_init},

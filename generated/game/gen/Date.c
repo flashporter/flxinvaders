@@ -357,7 +357,7 @@ Number Date_parse(const char *s)
 			p = as3_str_split(AS3_NN(const char *, w), "/", 0x7fffffff);
 			allNumbers = true;
 			for (j = 0; (int64_t)j < (int64_t)(List_length(AS3_NN(As3List *, p))); j++) {
-				if (any_eq(dyn_get_site(&_dx1, &Date_class, List_get(p, j), "length"), any_num(0)) || isnan((Number)(List_getNum(p, j)))) {
+				if (any_eq(dyn_length(&_dx1, &Date_class, List_get(p, j)), any_num(0)) || isnan((Number)(List_getNum(p, j)))) {
 					allNumbers = false;
 				}
 			}

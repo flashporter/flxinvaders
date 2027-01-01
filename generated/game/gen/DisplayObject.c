@@ -466,6 +466,14 @@ bool DisplayObject_urgent(void)
 	return false;
 }
 
+void DisplayObject_placeEarly(DisplayObject *self, Number a, Number b, Number c, Number d)
+{
+	AS3_SELF(self);
+	as3_shown_num(&self->scaleX, offsetof(DisplayObject, scaleX), Math_sqrt(((a * a) + (b * b))));
+	as3_shown_num(&self->scaleY, offsetof(DisplayObject, scaleY), ((((a * d) - (b * c)) < 0) ? (-(Math_sqrt(((c * c) + (d * d))))) : Math_sqrt(((c * c) + (d * d)))));
+	DisplayObject_turn((DisplayObject *)self, ((Number)(Math_atan2(b, a) * 180) / Math_PI));
+}
+
 void DisplayObject_ctor(DisplayObject *self)
 {
 	DisplayObjectContainer *s = NULL;
@@ -947,6 +955,12 @@ Number DisplayObject_get_rotation(DisplayObject *self)
 }
 
 void DisplayObject_set_rotation(DisplayObject *self, Number value)
+{
+	AS3_SELF(self);
+	DisplayObject_turn((DisplayObject *)self, value);
+}
+
+void DisplayObject_turn(DisplayObject *self, Number value)
 {
 	Number r = NAN;
 	AS3_SELF(self);
@@ -1929,6 +1943,8 @@ void DisplayObject_renderClipped(DisplayObject *self, BitmapData *target, Matrix
 	Number key = NAN;
 	int32_t y = 0;
 	int32_t x = 0;
+	int32_t cutsWere = 0;
+	bool recorded = false;
 	BitmapData *content = NULL;
 	BitmapData *shown = NULL;
 	BitmapData *maskLayer = NULL;
@@ -2062,7 +2078,11 @@ void DisplayObject_renderClipped(DisplayObject *self, BitmapData *target, Matrix
 		}
 		return;
 	}
+	cutsWere = DisplayObject__cuts;
+	recorded = ((target == DisplayObject_layerTarget) || NativePicture_recorded((const BitmapData *)target));
+	/* (a command reads the pixels later: no layer that is free again at once) */
 	content = ((self->_mask != NULL) ? DisplayObject_cutLayer(w, h) : DisplayObject_layerOf(w, h));
+	NativePicture_keepBegin();
 	BitmapData_fillRect((BitmapData *)content, (*area), 0);
 	_t10 = content, _t11 = as3_copy((Matrix[]){{List_getNum(cm, 0), List_getNum(cm, 1), List_getNum(cm, 2), List_getNum(cm, 3), (List_getNum(cm, 4) - x0), (List_getNum(cm, 5) - y0_)}}, sizeof(Matrix)), V_DisplayObject_renderTree(self, _t10, _t11, ct);
 	shown = content;
@@ -2080,14 +2100,18 @@ void DisplayObject_renderClipped(DisplayObject *self, BitmapData *target, Matrix
 			self->_clipMade = key;
 			self->_clipFrame = DisplayObject_layerFrame;
 		} else {
-			shown = DisplayObject_layerOf(w, h);
+			shown = (recorded ? DisplayObject_layerOf(w, h) : DisplayObject_cutLayer(w, h));
 		}
-		_t13 = Rectangle_new(0, 0, (Number)(((int64_t)w + 1)), (Number)(((int64_t)h + 1))), BitmapData_fillRect((BitmapData *)shown, _t13, 0);
+		/* (into a picture of the program's: all of it cleared, so that it is a new one and need not be painted before somebody */
+		/* looks at it, flash/bitmap_recipe.h) */
+		_t13 = (*(recorded ? Rectangle_alloc(0, 0, (Number)(((int64_t)w + 1)), (Number)(((int64_t)h + 1))) : Rectangle_alloc(0, 0, shown->width, shown->height))), BitmapData_fillRect((BitmapData *)shown, _t13, 0);
 		BitmapData_copyPixelsMasked((BitmapData *)shown, (const BitmapData *)content, (*area), (*origin), (const BitmapData *)maskLayer, (*origin), false);
-		DisplayObject__cuts -= 2;
+		NativePicture_keepEnd(4, AS3_INT(((Number)w * h)), 1);
+		DisplayObject__cuts = cutsWere;
 		DisplayObject_showClip(target, shown, x0, y0_, w, h);
 		return;
 	}
+	NativePicture_keepEnd(4, AS3_INT(((Number)w * h)), 0);
 	_t14 = target, _t15 = shown, _t16 = area, _t17 = Point_alloc(x0, y0_), BitmapData_copyPixels((BitmapData *)_t14, (const BitmapData *)_t15, (*_t16), (*_t17), true);
 }
 
@@ -2675,6 +2699,7 @@ void DisplayObject_renderFiltered(DisplayObject *self, BitmapData *target, Matri
 								lCt = self->_ct;
 								DisplayObject_set_alpha((DisplayObject *)self, 1);
 								AS3_STORE_FIELD(As3List *, self, self->_ct, NULL);
+								NativePicture_keepBegin();
 								_t1 = self->_filterLocBd, DisplayObject_renderAlone((DisplayObject *)self, _t1, as3_copy((Matrix[]){{sBake, 0, 0, sBake, (px - (bl * sBake)), (py - (bt * sBake))}}, sizeof(Matrix)));
 								DisplayObject_set_alpha((DisplayObject *)self, lAlpha);
 								AS3_STORE_FIELD(As3List *, self, self->_ct, lCt);
@@ -2684,6 +2709,7 @@ void DisplayObject_renderFiltered(DisplayObject *self, BitmapData *target, Matri
 										V_BitmapFilter_applyTo(f, self->_filterLocBd, self->_filterLocBd, locArea, locOrigin);
 									}
 								}
+								NativePicture_keepEnd(1, AS3_INT(((Number)bw * bh)), n);
 								self->_filterLocKey = locKey;
 								self->_filterLocScale = sBake;
 								self->_filterLocBl = bl;
@@ -3406,6 +3432,7 @@ bool DisplayObject_bigBlur(DisplayObject *self, BitmapData *target, Matrix *m, C
 		wasCt = self->_ct;
 		DisplayObject_set_alpha((DisplayObject *)self, 1);
 		AS3_STORE_FIELD(As3List *, self, self->_ct, NULL);
+		NativePicture_keepBegin();
 		_t31 = self->_filterLocBd, DisplayObject_renderAlone((DisplayObject *)self, _t31, as3_copy((Matrix[]){{((Number)m->a / k), ((Number)m->b / k), ((Number)m->c / k), ((Number)m->d / k), ((Number)((m->tx - x0)) / k), ((Number)((m->ty - y0_)) / k)}}, sizeof(Matrix)));
 		DisplayObject_set_alpha((DisplayObject *)self, wasAlpha);
 		AS3_STORE_FIELD(As3List *, self, self->_ct, wasCt);
@@ -3417,6 +3444,7 @@ bool DisplayObject_bigBlur(DisplayObject *self, BitmapData *target, Matrix *m, C
 			f = DisplayObject_smallerFilter(f, k);
 			_t32 = self->_filterLocBd, _t33 = self->_filterLocBd, _t34 = all, V_BitmapFilter_applyTo(f, _t32, _t33, _t34, Point_alloc(0, 0));
 		}
+		NativePicture_keepEnd(2, AS3_INT(((Number)sw * sh)), n);
 		self->_filterLocKey = (bad ? NAN : key);
 		self->_filterLocScale = ((Number)1 / k);
 	}
@@ -3532,6 +3560,7 @@ void DisplayObject_bigShadow(DisplayObject *self, BitmapData *target, Matrix *m,
 		py = V_BitmapFilter_padY(small);
 		w = AS3_INT((ceil((lw * s)) + ((Number)2 * px)));
 		h = AS3_INT((ceil((lh * s)) + ((Number)2 * py)));
+		NativePicture_keepBegin();
 		pic = BitmapData_new(w, h, true, 0);
 		wasAlpha = DisplayObject_get_alpha(self);
 		wasCt = self->_ct;
@@ -3556,6 +3585,7 @@ void DisplayObject_bigShadow(DisplayObject *self, BitmapData *target, Matrix *m,
 		DisplayObject_set_alpha((DisplayObject *)self, wasAlpha);
 		AS3_STORE_FIELD(As3List *, self, self->_ct, wasCt);
 		_t5 = pic, _t6 = pic, _t7 = Rectangle_alloc(0, 0, w, h), V_BitmapFilter_applyTo(small, _t5, _t6, _t7, Point_alloc(0, 0));
+		NativePicture_keepEnd(3, AS3_INT(((Number)w * h)), (again ? 1 : 2));
 		AS3_STORE_FIELD(BitmapData *, self, self->_filterLocBd, pic);
 		self->_filterLocKey = key;
 		self->_filterLocScale = s;
@@ -3878,7 +3908,7 @@ int32_t DisplayObject_largestCut(void)
 	/* (a test looks at it: T_MaskPieces) */
 	most = 0;
 	for (i = 0; (int64_t)i < (int64_t)(List_length(AS3_NN(As3List *, DisplayObject__cutPool))); i++) {
-		most = AS3_INT(Math_max(most, (any_to_num(dyn_get_site(&_dx1, &DisplayObject_class, List_get(DisplayObject__cutPool, i), "width")) * any_to_num(dyn_get_site(&_dx2, &DisplayObject_class, List_get(DisplayObject__cutPool, i), "height")))));
+		most = AS3_INT(Math_max(most, (dyn_num_site(&_dx1, &DisplayObject_class, List_get(DisplayObject__cutPool, i), "width") * dyn_num_site(&_dx2, &DisplayObject_class, List_get(DisplayObject__cutPool, i), "height"))));
 	}
 	return most;
 	return 0;

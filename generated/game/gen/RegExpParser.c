@@ -41,28 +41,31 @@ const char *RegExpParser_stripExtended(const char *src)
 	As3StrOwn out_own = {0};
 	out = "";
 	inClass = false;
-	for (i = 0; i < as3_strlen(AS3_NN(const char *, src)); i++) {
-		c = as3_str_charAt(AS3_NN(const char *, src), i);
-		if (as3_streq(c, "\\")) {
-			out = AS3_CAT_OWN(&out_own, out, AS3_CAT(c, as3_str_charAt(AS3_NN(const char *, src), (Number)(((int64_t)i + 1)))));
-			i++;
-			continue;
-		}
-		if (as3_streq(c, "[")) {
-			inClass = true;
-		} else if (as3_streq(c, "]")) {
-			inClass = false;
-		}
-		if (!inClass && ((((as3_streq(c, " ") || as3_streq(c, "\t")) || as3_streq(c, "\n")) || as3_streq(c, "\r")))) {
-			continue;
-		}
-		if (!inClass && as3_streq(c, "#")) {
-			while ((i < as3_strlen(AS3_NN(const char *, src))) && !as3_streq(as3_str_charAt(AS3_NN(const char *, src), i), "\n")) {
+	{
+		As3Text _tx1 = {src, -1, false, 0, 0, 0};
+		for (i = 0; i < Text_lengthNN(&_tx1); i++) {
+			c = Text_atNN(&_tx1, i);
+			if (as3_streq(c, "\\")) {
+				out = AS3_CAT_OWN(&out_own, out, AS3_CAT(c, Text_atNN(&_tx1, (Number)(((int64_t)i + 1)))));
 				i++;
+				continue;
 			}
-			continue;
+			if (as3_streq(c, "[")) {
+				inClass = true;
+			} else if (as3_streq(c, "]")) {
+				inClass = false;
+			}
+			if (!inClass && ((((as3_streq(c, " ") || as3_streq(c, "\t")) || as3_streq(c, "\n")) || as3_streq(c, "\r")))) {
+				continue;
+			}
+			if (!inClass && as3_streq(c, "#")) {
+				while ((i < Text_lengthNN(&_tx1)) && !as3_streq(Text_atNN(&_tx1, i), "\n")) {
+					i++;
+				}
+				continue;
+			}
+			out = AS3_CAT_OWN(&out_own, out, c);
 		}
-		out = AS3_CAT_OWN(&out_own, out, c);
 	}
 	return out;
 	return NULL;
@@ -183,14 +186,20 @@ bool RegExpParser_isCount(const char *b)
 	if (as3_strlen(AS3_NN(const char *, a)) == 0) {
 		return false;
 	}
-	for (i = 0; i < as3_strlen(AS3_NN(const char *, a)); i++) {
-		if ((as3_str_compare(as3_str_charAt(AS3_NN(const char *, a), i), "0") < 0) || (as3_str_compare(as3_str_charAt(AS3_NN(const char *, a), i), "9") > 0)) {
-			return false;
+	{
+		As3Text _tx1 = {a, -1, false, 0, 0, 0};
+		for (i = 0; i < Text_lengthNN(&_tx1); i++) {
+			if ((as3_str_compare(Text_atNN(&_tx1, i), "0") < 0) || (as3_str_compare(Text_atNN(&_tx1, i), "9") > 0)) {
+				return false;
+			}
 		}
 	}
-	for (i = 0; i < as3_strlen(AS3_NN(const char *, c)); i++) {
-		if ((as3_str_compare(as3_str_charAt(AS3_NN(const char *, c), i), "0") < 0) || (as3_str_compare(as3_str_charAt(AS3_NN(const char *, c), i), "9") > 0)) {
-			return false;
+	{
+		As3Text _tx2 = {c, -1, false, 0, 0, 0};
+		for (i = 0; i < Text_lengthNN(&_tx2); i++) {
+			if ((as3_str_compare(Text_atNN(&_tx2, i), "0") < 0) || (as3_str_compare(Text_atNN(&_tx2, i), "9") > 0)) {
+				return false;
+			}
 		}
 	}
 	return true;
@@ -291,10 +300,13 @@ bool RegExpParser_isName(const char *s)
 {
 	int32_t i = 0;
 	const char *c = NULL;
-	for (i = 0; i < as3_strlen(AS3_NN(const char *, s)); i++) {
-		c = as3_str_charAt(AS3_NN(const char *, s), i);
-		if (!(((((((as3_str_compare(c, "a") >= 0) && (as3_str_compare(c, "z") <= 0))) || (((as3_str_compare(c, "A") >= 0) && (as3_str_compare(c, "Z") <= 0)))) || as3_streq(c, "_")) || ((((i > 0) && (as3_str_compare(c, "0") >= 0)) && (as3_str_compare(c, "9") <= 0)))))) {
-			return false;
+	{
+		As3Text _tx1 = {s, -1, false, 0, 0, 0};
+		for (i = 0; i < Text_lengthNN(&_tx1); i++) {
+			c = Text_atNN(&_tx1, i);
+			if (!(((((((as3_str_compare(c, "a") >= 0) && (as3_str_compare(c, "z") <= 0))) || (((as3_str_compare(c, "A") >= 0) && (as3_str_compare(c, "Z") <= 0)))) || as3_streq(c, "_")) || ((((i > 0) && (as3_str_compare(c, "0") >= 0)) && (as3_str_compare(c, "9") <= 0)))))) {
+				return false;
+			}
 		}
 	}
 	return (as3_strlen(AS3_NN(const char *, s)) > 0);
@@ -459,9 +471,12 @@ As3List *RegExpParser_parseEscape(RegExpParser *self, bool inClass)
 		need = (as3_streq(e, "x") ? 2 : 4);
 		hx = as3_str_substr(AS3_NN(const char *, self->_pattern), self->_p, need);
 		isHex = (as3_strlen(AS3_NN(const char *, hx)) == need);
-		for (h = 0; (h < as3_strlen(AS3_NN(const char *, hx))) && isHex; h++) {
-			hc = as3_str_toLowerCase(AS3_NN(const char *, as3_str_charAt(AS3_NN(const char *, hx), h)));
-			isHex = ((((as3_str_compare(hc, "0") >= 0) && (as3_str_compare(hc, "9") <= 0))) || (((as3_str_compare(hc, "a") >= 0) && (as3_str_compare(hc, "f") <= 0))));
+		{
+			As3Text _tx1 = {hx, -1, false, 0, 0, 0};
+			for (h = 0; (h < Text_lengthNN(&_tx1)) && isHex; h++) {
+				hc = as3_str_toLowerCase(AS3_NN(const char *, Text_atNN(&_tx1, h)));
+				isHex = ((((as3_str_compare(hc, "0") >= 0) && (as3_str_compare(hc, "9") <= 0))) || (((as3_str_compare(hc, "a") >= 0) && (as3_str_compare(hc, "f") <= 0))));
+			}
 		}
 		if (isHex) {
 			self->_p += need;
@@ -595,10 +610,10 @@ As3List *RegExpParser_complement(As3List *r)
 	}
 	List_sortOn(AS3_NN(As3List *, sorted), 2, any_str("0"), any_num(Array_NUMERIC));
 	for (i = 0; (int64_t)i < (int64_t)(List_length(AS3_NN(As3List *, sorted))); i++) {
-		if (any_to_num(dyn_index_in(&RegExpParser_class, List_get(sorted, i), any_num(0))) > from) {
-			List_pushAll(AS3_NN(As3List *, out), 2, (Any[]){any_num(from), any_num((any_to_num(dyn_index_in(&RegExpParser_class, List_get(sorted, i), any_num(0))) - 1))});
+		if (dyn_index_num(&RegExpParser_class, List_get(sorted, i), 0) > from) {
+			List_pushAll(AS3_NN(As3List *, out), 2, (Any[]){any_num(from), any_num((dyn_index_num(&RegExpParser_class, List_get(sorted, i), 0) - 1))});
 		}
-		from = AS3_INT(Math_max(from, any_to_num(any_add(dyn_index_in(&RegExpParser_class, List_get(sorted, i), any_num(1)), any_num(1)))));
+		from = AS3_INT(Math_max(from, any_to_num(any_add(dyn_index_n(&RegExpParser_class, List_get(sorted, i), 1), any_num(1)))));
 	}
 	List_pushAll(AS3_NN(As3List *, out), 2, (Any[]){any_num(from), any_num(0xFFFF)});
 	return out;

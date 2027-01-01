@@ -123,9 +123,13 @@ bool UnicodeFold_sameFolded(const char *a, const char *b)
 	if (as3_strlen(AS3_NN(const char *, a)) != as3_strlen(AS3_NN(const char *, b))) {
 		return false;
 	}
-	for (i = 0; i < as3_strlen(AS3_NN(const char *, a)); i++) {
-		if (_t1 = UnicodeFold_fold(AS3_INT(as3_str_charCodeAt(AS3_NN(const char *, a), i))), (_t1 != UnicodeFold_fold(AS3_INT(as3_str_charCodeAt(AS3_NN(const char *, b), i))))) {
-			return false;
+	{
+		As3Text _tx1 = {a, -1, false, 0, 0, 0};
+		As3Text _tx2 = {b, -1, false, 0, 0, 0};
+		for (i = 0; i < Text_lengthNN(&_tx1); i++) {
+			if (_t1 = UnicodeFold_fold(AS3_INT(Text_codeNN(&_tx1, i))), (_t1 != UnicodeFold_fold(AS3_INT(Text_codeNN(&_tx2, i))))) {
+				return false;
+			}
 		}
 	}
 	return true;

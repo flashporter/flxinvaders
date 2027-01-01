@@ -194,7 +194,7 @@ void Input_playback(Input *self, As3List *Record)
 		o = (_t1 = Record, _t2 = i++, List_getU(_t1, _t2));
 		o2 = List_index_in(NULL, self->_map, dyn_get_site(&_dx16, NULL, o, "code"));
 		dyn_set_site(&_dx18, NULL, o2, "current", dyn_get_site(&_dx17, NULL, o, "value"));
-		if (any_to_num(dyn_get_site(&_dx19, NULL, o, "value")) > 0) {
+		if (dyn_num_site(&_dx19, NULL, o, "value") > 0) {
 			dyn_index_set_in(NULL, any_obj(self), dyn_get_site(&_dx20, NULL, o2, "name"), any_bool(true));
 		}
 	}
@@ -229,7 +229,7 @@ bool Input_any(Input *self)
 	i = 0;
 	while (i < self->_total) {
 		o = (_t1 = self->_map, _t2 = i++, List_getU(_t1, _t2));
-		if ((!any_is_null(o)) && ((any_to_num(dyn_get_site(&_dx21, NULL, o, "current")) > 0))) {
+		if ((!any_is_null(o)) && ((dyn_num_site(&_dx21, NULL, o, "current") > 0))) {
 			return true;
 		}
 	}

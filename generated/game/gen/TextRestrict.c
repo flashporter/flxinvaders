@@ -36,9 +36,12 @@ bool TextRestrict_allows(const char *restrict_, const char *s)
 	if (negate) {
 		pat = as3_str_substring(AS3_NN(const char *, pat), 1, 0x7fffffff);
 	}
-	for (i = 0; i < as3_strlen(AS3_NN(const char *, s)); i++) {
-		if ((_t1 = as3_str_charAt(AS3_NN(const char *, s), i), TextRestrict_allowedOne(_t1, pat)) == negate) {
-			return false;
+	{
+		As3Text _tx1 = {s, -1, false, 0, 0, 0};
+		for (i = 0; i < Text_lengthNN(&_tx1); i++) {
+			if ((_t1 = Text_atNN(&_tx1, i), TextRestrict_allowedOne(_t1, pat)) == negate) {
+				return false;
+			}
 		}
 	}
 	return true;
@@ -49,20 +52,23 @@ bool TextRestrict_allowedOne(const char *ch, const char *pat)
 {
 	int32_t k = 0;
 	const char *c = NULL;
-	for (k = 0; k < as3_strlen(AS3_NN(const char *, pat)); k++) {
-		c = as3_str_charAt(AS3_NN(const char *, pat), k);
-		if (as3_streq(c, "\\") && (((int64_t)k + 1) < as3_strlen(AS3_NN(const char *, pat)))) {
-			k++;
-			if (as3_streq(as3_str_charAt(AS3_NN(const char *, pat), k), ch)) {
+	{
+		As3Text _tx1 = {pat, -1, false, 0, 0, 0};
+		for (k = 0; k < Text_lengthNN(&_tx1); k++) {
+			c = Text_atNN(&_tx1, k);
+			if (as3_streq(c, "\\") && (((int64_t)k + 1) < Text_lengthNN(&_tx1))) {
+				k++;
+				if (as3_streq(Text_atNN(&_tx1, k), ch)) {
+					return true;
+				}
+			} else if ((((int64_t)k + 2) < Text_lengthNN(&_tx1)) && as3_streq(Text_atNN(&_tx1, (Number)(((int64_t)k + 1))), "-")) {
+				if ((as3_str_compare(ch, c) >= 0) && (as3_str_compare(ch, Text_atNN(&_tx1, (Number)(((int64_t)k + 2)))) <= 0)) {
+					return true;
+				}
+				k += 2;
+			} else if (as3_streq(c, ch)) {
 				return true;
 			}
-		} else if ((((int64_t)k + 2) < as3_strlen(AS3_NN(const char *, pat))) && as3_streq(as3_str_charAt(AS3_NN(const char *, pat), (Number)(((int64_t)k + 1))), "-")) {
-			if ((as3_str_compare(ch, c) >= 0) && (as3_str_compare(ch, as3_str_charAt(AS3_NN(const char *, pat), (Number)(((int64_t)k + 2)))) <= 0)) {
-				return true;
-			}
-			k += 2;
-		} else if (as3_streq(c, ch)) {
-			return true;
 		}
 	}
 	return false;

@@ -244,14 +244,14 @@ void SwfCharacter_announce(SwfCharacter *self, bool likely, bool repeat)
 	}
 	/* (the one that the screen will show comes first: the copy, on a stage seen at half its size or less, @half_first) */
 	copyFirst = ((((self->kind == SwfCharacter_PICTURE) && self->halfSize) && (GraphicsRaster_shownScale() > 0)) && (GraphicsRaster_shownScale() <= 0.5));
-	if ((((!repeat || copyFirst)) && self->halfSize) && (((self->_half == NULL) || (AS3_NN(SwfCharacter *, self->_half)->_picture == NULL)))) {
+	if ((((!repeat || copyFirst)) && self->halfSize) && (((self->_half == NULL) || SwfCharacter_lost(AS3_NN(SwfCharacter *, self->_half)->_picture)))) {
 		_t1 = AS3_CAT(SwfCharacter_files((SwfCharacter *)self), "_h"), NativePicture_soon(_t1, (!copyFirst || likely));
 	}
 	if (self->halfTiles && (GraphicsRaster_shownScale() <= 0.5)) {
 		SwfCharacter_announce((SwfCharacter *)(SwfCharacter_halfGrid((SwfCharacter *)self)), likely, repeat);
 	}
 	if (self->kind == SwfCharacter_PICTURE) {
-		if ((self->_picture == NULL) && !((repeat && copyFirst))) {
+		if (SwfCharacter_lost(self->_picture) && !((repeat && copyFirst))) {
 			_t2 = SwfCharacter_files((SwfCharacter *)self), NativePicture_soon(_t2, (copyFirst || likely));
 		}
 	} else if (self->kind == SwfCharacter_TILED) {
@@ -282,11 +282,18 @@ void SwfCharacter_announce(SwfCharacter *self, bool likely, bool repeat)
 	}
 }
 
+/* it was never read, or nothing of it is left but the object (@picture_gone) */
+bool SwfCharacter_lost(BitmapData *picture)
+{
+	return ((picture == NULL) || NativePicture_gone((const BitmapData *)picture));
+	return false;
+}
+
 /* the tile must be read before it is shown */
 bool SwfCharacter_away(SwfCharacter *self, int32_t i)
 {
 	AS3_SELF(self);
-	return ((((self->slots == NULL) || (AS3_INT(List_getNum(self->slots, i)) == 0))) && (((self->resting == NULL) || any_is_null(List_get(self->resting, i)))));
+	return ((((self->slots == NULL) || (AS3_INT(List_getNum(self->slots, i)) == 0))) && (((self->resting == NULL) || SwfCharacter_lost(((BitmapData *)List_getObj(self->resting, i))))));
 	return false;
 }
 
@@ -298,14 +305,14 @@ void SwfCharacter_now(SwfCharacter *self)
 	int32_t i = 0;
 	int32_t _t1;
 	AS3_SELF(self);
-	if (self->halfSize && (((self->_half == NULL) || (AS3_NN(SwfCharacter *, self->_half)->_picture == NULL)))) {
+	if (self->halfSize && (((self->_half == NULL) || SwfCharacter_lost(AS3_NN(SwfCharacter *, self->_half)->_picture)))) {
 		NativePicture_now(AS3_CAT(SwfCharacter_files((SwfCharacter *)self), "_h"));
 	}
 	if (self->halfTiles && (GraphicsRaster_shownScale() <= 0.5)) {
 		SwfCharacter_now((SwfCharacter *)(SwfCharacter_halfGrid((SwfCharacter *)self)));
 	}
 	if (self->kind == SwfCharacter_PICTURE) {
-		if ((self->_picture == NULL) && !(((self->halfSize && (GraphicsRaster_shownScale() > 0)) && (GraphicsRaster_shownScale() <= 0.5)))) {
+		if (SwfCharacter_lost(self->_picture) && !(((self->halfSize && (GraphicsRaster_shownScale() > 0)) && (GraphicsRaster_shownScale() <= 0.5)))) {
 			NativePicture_now(SwfCharacter_files((SwfCharacter *)self));
 		}
 	} else if (self->kind == SwfCharacter_TILED) {

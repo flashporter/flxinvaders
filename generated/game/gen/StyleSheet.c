@@ -165,11 +165,17 @@ const char *StyleSheet_strip(const char *s)
 	int32_t b = 0;
 	a = 0;
 	b = as3_strlen(AS3_NN(const char *, s));
-	while ((a < b) && (as3_str_charCodeAt(AS3_NN(const char *, s), a) <= 32)) {
-		a++;
+	{
+		As3Text _tx1 = {s, -1, false, 0, 0, 0};
+		while ((a < b) && (Text_codeNN(&_tx1, a) <= 32)) {
+			a++;
+		}
 	}
-	while ((b > a) && (as3_str_charCodeAt(AS3_NN(const char *, s), (Number)(((int64_t)b - 1))) <= 32)) {
-		b--;
+	{
+		As3Text _tx2 = {s, -1, false, 0, 0, 0};
+		while ((b > a) && (Text_codeNN(&_tx2, (Number)(((int64_t)b - 1))) <= 32)) {
+			b--;
+		}
 	}
 	return as3_str_substring(AS3_NN(const char *, s), a, b);
 	return NULL;

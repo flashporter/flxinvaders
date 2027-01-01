@@ -89,12 +89,16 @@ const char *SharedObject_escape(const char *s, bool capitals)
 	int32_t c = 0;
 	As3StrOwn out_own = {0};
 	out = "";
-	for (i = 0; i < as3_strlen(AS3_NN(const char *, s)); i++) {
-		c = AS3_INT(as3_str_charCodeAt(AS3_NN(const char *, s), i));
-		if (((((((c >= 48) && (c <= 57))) || (((!capitals && (c >= 65)) && (c <= 90)))) || (((c >= 97) && (c <= 122)))) || (c == 45)) || (c == 46)) {
-			out = AS3_CAT_OWN(&out_own, out, as3_str_charAt(AS3_NN(const char *, s), i));
-		} else {
-			out = AS3_CAT_OWN(&out_own, out, AS3_CAT("_", as3_str_charAt(AS3_NN(const char *, SharedObject_HEX), ((AS3_SAR(c, 12)) & 15)), as3_str_charAt(AS3_NN(const char *, SharedObject_HEX), ((AS3_SAR(c, 8)) & 15)), as3_str_charAt(AS3_NN(const char *, SharedObject_HEX), ((AS3_SAR(c, 4)) & 15)), as3_str_charAt(AS3_NN(const char *, SharedObject_HEX), (c & 15))));
+	{
+		As3Text _tx1 = {s, -1, false, 0, 0, 0};
+		As3Text _tx2 = {SharedObject_HEX, -1, false, 0, 0, 0};
+		for (i = 0; i < Text_lengthNN(&_tx1); i++) {
+			c = AS3_INT(Text_codeNN(&_tx1, i));
+			if (((((((c >= 48) && (c <= 57))) || (((!capitals && (c >= 65)) && (c <= 90)))) || (((c >= 97) && (c <= 122)))) || (c == 45)) || (c == 46)) {
+				out = AS3_CAT_OWN(&out_own, out, Text_atNN(&_tx1, i));
+			} else {
+				out = AS3_CAT_OWN(&out_own, out, AS3_CAT("_", Text_atNN(&_tx2, ((AS3_SAR(c, 12)) & 15)), Text_atNN(&_tx2, ((AS3_SAR(c, 8)) & 15)), Text_atNN(&_tx2, ((AS3_SAR(c, 4)) & 15)), Text_atNN(&_tx2, (c & 15))));
+			}
 		}
 	}
 	return out;
@@ -108,12 +112,18 @@ const char *SharedObject_hash(const char *s, uint32_t h)
 	int32_t k = 0;
 	uint32_t _t1;
 	As3StrOwn out_own = {0};
-	for (i = 0; i < as3_strlen(AS3_NN(const char *, s)); i++) {
-		h = AS3_UINT(((Number)((_t1 = h, ((int32_t)(_t1) ^ AS3_INT(as3_str_charCodeAt(AS3_NN(const char *, s), i))))) * 16777619));
+	{
+		As3Text _tx1 = {s, -1, false, 0, 0, 0};
+		for (i = 0; i < Text_lengthNN(&_tx1); i++) {
+			h = AS3_UINT(((Number)((_t1 = h, ((int32_t)(_t1) ^ AS3_INT(Text_codeNN(&_tx1, i))))) * 16777619));
+		}
 	}
 	out = "";
-	for (k = 28; k >= 0; k -= 4) {
-		out = AS3_CAT_OWN(&out_own, out, as3_str_charAt(AS3_NN(const char *, SharedObject_HEX), ((AS3_SAR((int32_t)(h), k)) & 15)));
+	{
+		As3Text _tx2 = {SharedObject_HEX, -1, false, 0, 0, 0};
+		for (k = 28; k >= 0; k -= 4) {
+			out = AS3_CAT_OWN(&out_own, out, Text_atNN(&_tx2, ((AS3_SAR((int32_t)(h), k)) & 15)));
+		}
 	}
 	return out;
 	return NULL;
@@ -505,13 +515,16 @@ Any SharedObject_decode(const char *s, As3List *at)
 	}
 	if (as3_streq(c, "a")) {
 		a = List_new();
-		for (i = 0; i < n; i++) {
-			if ((List_getNum(at, 0) < as3_strlen(AS3_NN(const char *, s))) && as3_streq(as3_str_charAt(AS3_NN(const char *, s), List_getNum(at, 0)), "h")) {
-				_t4 = List_getNum(at, 0), List_setNum(at, 0, ((+(List_getNum(at, 0))) + 1)), _t4;
-				/* a hole: no item */
-				continue;
+		{
+			As3Text _tx1 = {s, -1, false, 0, 0, 0};
+			for (i = 0; i < n; i++) {
+				if ((List_getNum(at, 0) < Text_lengthNN(&_tx1)) && as3_streq(Text_atNN(&_tx1, List_getNum(at, 0)), "h")) {
+					_t4 = List_getNum(at, 0), List_setNum(at, 0, ((+(List_getNum(at, 0))) + 1)), _t4;
+					/* a hole: no item */
+					continue;
+				}
+				_t5 = a, _t6 = i, _t7 = SharedObject_decode(s, at), List_set(_t5, _t6, _t7);
 			}
-			_t5 = a, _t6 = i, _t7 = SharedObject_decode(s, at), List_set(_t5, _t6, _t7);
 		}
 		List_setLength(a, AS3_UINT(n), ANY_UNDEF);
 		return any_obj(a);

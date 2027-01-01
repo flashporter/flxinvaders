@@ -565,7 +565,7 @@ void FlxTilemap_simplifyPath(FlxTilemap *self, As3List *Points)
 	while (i < l) {
 		node = AS3_ANY_TO(FlxPoint *, List_getU(Points, i), &FlxPoint_class);
 		deltaPrevious = ((Number)((AS3_NN(FlxPoint *, node)->x - AS3_NN(FlxPoint *, last)->x)) / ((AS3_NN(FlxPoint *, node)->y - AS3_NN(FlxPoint *, last)->y)));
-		deltaNext = ((Number)((AS3_NN(FlxPoint *, node)->x - any_to_num(dyn_get_site(&_dx1, NULL, List_getN(Points, (Number)(((int64_t)i + 1))), "x")))) / ((AS3_NN(FlxPoint *, node)->y - any_to_num(dyn_get_site(&_dx2, NULL, List_getN(Points, (Number)(((int64_t)i + 1))), "y")))));
+		deltaNext = ((Number)((AS3_NN(FlxPoint *, node)->x - dyn_num_site(&_dx1, NULL, List_getN(Points, (Number)(((int64_t)i + 1))), "x"))) / ((AS3_NN(FlxPoint *, node)->y - dyn_num_site(&_dx2, NULL, List_getN(Points, (Number)(((int64_t)i + 1))), "y"))));
 		if (((any_eq(any_num(AS3_NN(FlxPoint *, last)->x), dyn_get_site(&_dx3, NULL, List_getN(Points, (Number)(((int64_t)i + 1))), "x"))) || (any_eq(any_num(AS3_NN(FlxPoint *, last)->y), dyn_get_site(&_dx4, NULL, List_getN(Points, (Number)(((int64_t)i + 1))), "y")))) || ((deltaPrevious == deltaNext))) {
 			List_setU(Points, i, any_obj(NULL));
 		} else {

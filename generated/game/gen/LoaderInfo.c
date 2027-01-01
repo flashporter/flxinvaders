@@ -60,7 +60,7 @@ const char *LoaderInfo_gameHost(void)
 	if ((at < 0) || (as3_str_indexOf(AS3_NN(const char *, LoaderInfo_gameUrl), "file:", 0) == 0)) {
 		return "";
 	}
-	return any_coerce_str(dyn_index_in(NULL, dyn_callv_site(&_dx1, NULL, List_get(as3_str_split(AS3_NN(const char *, as3_str_substr(AS3_NN(const char *, LoaderInfo_gameUrl), (Number)(((int64_t)at + 3)), 0x7fffffff)), "/", 0x7fffffff), 0), "split", 1, (Any[]){any_str(":")}), any_num(0)));
+	return any_coerce_str(dyn_index_n(NULL, dyn_callv_site(&_dx1, NULL, List_get(as3_str_split(AS3_NN(const char *, as3_str_substr(AS3_NN(const char *, LoaderInfo_gameUrl), (Number)(((int64_t)at + 3)), 0x7fffffff)), "/", 0x7fffffff), 0), "split", 1, (Any[]){any_str(":")}), 0));
 	return NULL;
 }
 

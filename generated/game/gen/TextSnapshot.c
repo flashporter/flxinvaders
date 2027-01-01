@@ -53,17 +53,20 @@ void TextSnapshot_add(TextSnapshot *self, const char *text, Matrix *at)
 	if (as3_strlen(AS3_NN(const char *, self->_text)) > 0) {
 		List_setN(self->_lineAfter, (Number)(((int64_t)(as3_strlen(AS3_NN(const char *, self->_text))) - 1)), any_bool(true));
 	}
-	for (i = 0; i < as3_strlen(AS3_NN(const char *, text)); i++) {
-		if (as3_streq(as3_str_charAt(AS3_NN(const char *, text), i), "\n")) {
-			if (as3_strlen(AS3_NN(const char *, self->_text)) > 0) {
-				List_setN(self->_lineAfter, (Number)(((int64_t)(as3_strlen(AS3_NN(const char *, self->_text))) - 1)), any_bool(true));
+	{
+		As3Text _tx1 = {text, -1, false, 0, 0, 0};
+		for (i = 0; i < Text_lengthNN(&_tx1); i++) {
+			if (as3_streq(Text_atNN(&_tx1, i), "\n")) {
+				if (as3_strlen(AS3_NN(const char *, self->_text)) > 0) {
+					List_setN(self->_lineAfter, (Number)(((int64_t)(as3_strlen(AS3_NN(const char *, self->_text))) - 1)), any_bool(true));
+				}
+				continue;
 			}
-			continue;
+			AS3_STORE_FIELD(const char *, self, self->_text, AS3_CAT(self->_text, Text_atNN(&_tx1, i)));
+			List_push(AS3_NN(As3List *, self->_lineAfter), any_bool(false));
+			List_push(AS3_NN(As3List *, self->_selected), any_bool(false));
+			List_push(AS3_NN(As3List *, self->_from), any_matrix(at));
 		}
-		AS3_STORE_FIELD(const char *, self, self->_text, AS3_CAT(self->_text, as3_str_charAt(AS3_NN(const char *, text), i)));
-		List_push(AS3_NN(As3List *, self->_lineAfter), any_bool(false));
-		List_push(AS3_NN(As3List *, self->_selected), any_bool(false));
-		List_push(AS3_NN(As3List *, self->_from), any_matrix(at));
 	}
 }
 

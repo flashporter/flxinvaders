@@ -80,32 +80,35 @@ const char *TextHtml_toText(const char *value)
 	const char *rep = NULL;
 	out = "";
 	i = 0;
-	while (i < as3_strlen(AS3_NN(const char *, value))) {
-		ch = as3_str_charAt(AS3_NN(const char *, value), i);
-		if (as3_streq(ch, "<")) {
-			end = as3_str_indexOf(AS3_NN(const char *, value), ">", i);
-			if (end < 0) {
-				break;
-			}
-			tag = as3_str_toLowerCase(AS3_NN(const char *, as3_str_substring(AS3_NN(const char *, value), (Number)(((int64_t)i + 1)), end)));
-			if ((((((as3_streq(tag, "br") || as3_streq(tag, "br/")) || as3_streq(tag, "br /")) || as3_streq(tag, "/p")) || as3_streq(tag, "sbr")) || as3_streq(tag, "sbr/")) || as3_streq(tag, "sbr /")) {
-				out = AS3_CAT(out, "\r");
-			}
-			i = (int32_t)(uint32_t)(((int64_t)end + 1));
-		} else if (as3_streq(ch, "&")) {
-			semi = as3_str_indexOf(AS3_NN(const char *, value), ";", i);
-			ent = ((semi > i) ? as3_str_substring(AS3_NN(const char *, value), (Number)(((int64_t)i + 1)), semi) : "");
-			rep = TextHtml_entity(ent);
-			if (rep != NULL) {
-				out = AS3_CAT(out, rep);
-				i = (int32_t)(uint32_t)(((int64_t)semi + 1));
+	{
+		As3Text _tx1 = {value, -1, false, 0, 0, 0};
+		while (i < Text_lengthNN(&_tx1)) {
+			ch = Text_atNN(&_tx1, i);
+			if (as3_streq(ch, "<")) {
+				end = as3_str_indexOf(AS3_NN(const char *, value), ">", i);
+				if (end < 0) {
+					break;
+				}
+				tag = as3_str_toLowerCase(AS3_NN(const char *, as3_str_substring(AS3_NN(const char *, value), (Number)(((int64_t)i + 1)), end)));
+				if ((((((as3_streq(tag, "br") || as3_streq(tag, "br/")) || as3_streq(tag, "br /")) || as3_streq(tag, "/p")) || as3_streq(tag, "sbr")) || as3_streq(tag, "sbr/")) || as3_streq(tag, "sbr /")) {
+					out = AS3_CAT(out, "\r");
+				}
+				i = (int32_t)(uint32_t)(((int64_t)end + 1));
+			} else if (as3_streq(ch, "&")) {
+				semi = as3_str_indexOf(AS3_NN(const char *, value), ";", i);
+				ent = ((semi > i) ? as3_str_substring(AS3_NN(const char *, value), (Number)(((int64_t)i + 1)), semi) : "");
+				rep = TextHtml_entity(ent);
+				if (rep != NULL) {
+					out = AS3_CAT(out, rep);
+					i = (int32_t)(uint32_t)(((int64_t)semi + 1));
+				} else {
+					out = AS3_CAT(out, ch);
+					i++;
+				}
 			} else {
 				out = AS3_CAT(out, ch);
 				i++;
 			}
-		} else {
-			out = AS3_CAT(out, ch);
-			i++;
 		}
 	}
 	if ((as3_strlen(AS3_NN(const char *, out)) > 0) && as3_streq(as3_str_charAt(AS3_NN(const char *, out), (Number)(((int64_t)(as3_strlen(AS3_NN(const char *, out))) - 1))), "\r")) {

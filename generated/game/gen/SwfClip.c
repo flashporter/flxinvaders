@@ -283,10 +283,12 @@ bool SwfClip_bake(SwfClip *self, SwfChunk *chunk, int32_t from, int32_t to, Numb
 		made = BitmapData_new(pw, ph, true, 0);
 	}
 	self->_baking = true;
+	NativePicture_keepBegin();
 	above = DisplayObject_blendFromAbove;
 	DisplayObject_blendFromAbove = NULL;
 	_t4 = made, _t5 = as3_copy((Matrix[]){{sx, 0, 0, sy, ((-(AS3_NN(SwfChunk *, chunk)->ox)) * sx), ((-(AS3_NN(SwfChunk *, chunk)->oy)) * sy)}}, sizeof(Matrix)), DisplayObjectContainer_renderRange((DisplayObjectContainer *)self->_target, _t4, _t5, NULL, from, to);
 	DisplayObject_blendFromAbove = above;
+	NativePicture_keepEnd(5, AS3_INT(((Number)pw * ph)), (int32_t)(uint32_t)(((int64_t)to - from)));
 	self->_baking = false;
 	AS3_STORE_FIELD(BitmapData *, AS3_NN(SwfChunk *, chunk), AS3_NN(SwfChunk *, chunk)->picture, made);
 	AS3_NN(SwfChunk *, chunk)->ready = true;
@@ -421,7 +423,7 @@ void SwfClip_show(SwfClip *self, int32_t frame)
 	heard = ((As3List *)any_to_obj(((AS3_NN(SwfCharacter *, self->_c)->sounds != NULL) ? List_getN(AS3_NN(SwfCharacter *, self->_c)->sounds, (Number)(((int64_t)frame - 1))) : any_obj(NULL))));
 	if (heard != NULL) {
 		for (i = 0; (int64_t)i < (int64_t)(List_length(AS3_NN(As3List *, heard))); i++) {
-			(SwfTimeline_inited ? (void)0 : SwfTimeline_static_init()), SwfTimeline_startSound(AS3_INT(any_to_num(dyn_index_in(&SwfClip_class, List_get(heard, i), any_num(0)))), AS3_INT(any_to_num(dyn_index_in(&SwfClip_class, List_get(heard, i), any_num(1)))), AS3_INT(any_to_num(dyn_index_in(&SwfClip_class, List_get(heard, i), any_num(2)))), NULL);
+			(SwfTimeline_inited ? (void)0 : SwfTimeline_static_init()), SwfTimeline_startSound(AS3_INT(dyn_index_num(&SwfClip_class, List_get(heard, i), 0)), AS3_INT(dyn_index_num(&SwfClip_class, List_get(heard, i), 1)), AS3_INT(dyn_index_num(&SwfClip_class, List_get(heard, i), 2)), NULL);
 		}
 	}
 	if (self->_stream != NULL) {
@@ -494,7 +496,7 @@ SwfPlace *SwfClip_place(SwfClip *self, SwfPlace *e)
 		if (live != NULL) {
 			made = AS3_NN(SwfLive *, live)->object;
 		} else {
-			made = ((SwfTimeline_inited ? (void)0 : SwfTimeline_static_init()), SwfTimeline_create(AS3_NN(SwfPlace *, e)->id, (DisplayObjectContainer *)self->_target));
+			made = ((SwfTimeline_inited ? (void)0 : SwfTimeline_static_init()), SwfTimeline_createPlaced(e, (DisplayObjectContainer *)self->_target));
 			if (made == NULL) {
 				return e;
 			}

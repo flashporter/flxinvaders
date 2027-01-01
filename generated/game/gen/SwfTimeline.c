@@ -116,7 +116,7 @@ void SwfTimeline_startSound(int32_t id, int32_t flags, int32_t loops, SoundTrans
 	Any _t3;
 	Any _t4;
 	As3List *_t5;
-	voice = ((As3List *)any_to_obj(dyn_index_in(&SwfTimeline_class, SwfTimeline__voices, any_num(id))));
+	voice = ((As3List *)any_to_obj(dyn_index_n(&SwfTimeline_class, SwfTimeline__voices, id)));
 	if (((flags & 1)) != 0) {
 		if ((voice != NULL) && !any_is_null(List_get(voice, 0))) {
 			SoundChannel_stop((SoundChannel *)(AS3_AS(any_to_inst(List_get(voice, 0)), SoundChannel)));
@@ -287,6 +287,37 @@ void SwfTimeline_soon(int32_t id, bool likely, bool repeat)
 	}
 }
 
+/* the object of a placement: a linked class's constructor sees its place too (DisplayObjectContainer.adoptTimeline) */
+DisplayObject *SwfTimeline_createPlaced(SwfPlace *volatile e, DisplayObjectContainer *volatile parent)
+{
+	SwfPlace *volatile waiting = NULL;
+	waiting = DisplayObjectContainer_arriving;
+	DisplayObjectContainer_arriving = e;
+	{
+		As3Try _try1;
+		bool _try1_pass = false;
+		as3_try_enter(&_try1);
+		if (setjmp(_try1.jb) == 0) {
+			{ DisplayObject *_ret = SwfTimeline_create(AS3_NN(SwfPlace *, e)->id, parent);
+			as3_try_leave();
+			/* finally (on the way out of the try) */ {
+				DisplayObjectContainer_arriving = waiting;
+			}
+			return _ret; }
+			as3_try_leave();
+		}
+		else
+			_try1_pass = true; /* no catch for this error: on to the next try, after finally */
+		/* finally */ {
+			DisplayObjectContainer_arriving = waiting;
+		}
+		if (_try1_pass)
+			as3_throw(_try1.error);
+	}
+	return NULL;
+	return NULL;
+}
+
 /* parent: the container the timeline places the object in. A linked class's constructor sees it as its */
 /* parent (DisplayObject.adoptingParent; Flash attaches a timeline's object before its constructor runs; */
 /* 2026-12-19: Hack Slash Crawl's loadbar read MovieClip(parent).loaderInfo in its constructor) */
@@ -401,7 +432,7 @@ DisplayObject *SwfTimeline_state(As3List *places)
 	s = Sprite_new();
 	for (i = 0; (int64_t)i < (int64_t)(List_length(AS3_NN(As3List *, places))); i++) {
 		e = AS3_ITEM_TO(SwfPlace *, List_get(places, i), List_getObj(places, i), &SwfPlace_class);
-		o = SwfTimeline_create(AS3_NN(SwfPlace *, e)->id, (DisplayObjectContainer *)s);
+		o = SwfTimeline_createPlaced(e, (DisplayObjectContainer *)s);
 		if (o == NULL) {
 			continue;
 		}

@@ -119,7 +119,7 @@ void Keyboard_handleKeyDown(Keyboard *self, KeyboardEvent *FlashEvent)
 	if (any_is_null(object)) {
 		return;
 	}
-	if (any_to_num(dyn_get_site(&_dx1, NULL, object, "current")) > 0) {
+	if (dyn_num_site(&_dx1, NULL, object, "current") > 0) {
 		dyn_set_site(&_dx2, NULL, object, "current", any_num(1));
 	} else {
 		dyn_set_site(&_dx3, NULL, object, "current", any_num(2));
@@ -140,7 +140,7 @@ void Keyboard_handleKeyUp(Keyboard *self, KeyboardEvent *FlashEvent)
 	if (any_is_null(object)) {
 		return;
 	}
-	if (any_to_num(dyn_get_site(&_dx5, NULL, object, "current")) > 0) {
+	if (dyn_num_site(&_dx5, NULL, object, "current") > 0) {
 		dyn_set_site(&_dx6, NULL, object, "current", any_num((-1)));
 	} else {
 		dyn_set_site(&_dx7, NULL, object, "current", any_num(0));

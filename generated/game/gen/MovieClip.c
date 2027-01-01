@@ -321,8 +321,8 @@ void MovieClip_entered(MovieClip *self, int32_t from)
 			}
 		}
 	}
-	if (!any_is_null(self->_scripts) && !any_is_null(dyn_index_in(&MovieClip_class, self->_scripts, any_num(self->_frame)))) {
-		List_push(AS3_NN(As3List *, MovieClip__due), dyn_index_in(&MovieClip_class, self->_scripts, any_num(self->_frame)));
+	if (!any_is_null(self->_scripts) && !any_is_null(dyn_index_n(&MovieClip_class, self->_scripts, self->_frame))) {
+		List_push(AS3_NN(As3List *, MovieClip__due), dyn_index_n(&MovieClip_class, self->_scripts, self->_frame));
 		List_push(AS3_NN(As3List *, MovieClip__dueOf), any_obj(self));
 		self->_dueRound = MovieClip__round;
 	}
