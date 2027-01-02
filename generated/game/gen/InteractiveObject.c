@@ -62,6 +62,7 @@ static const As3GcRef InteractiveObject_gcRefs[] = {
 	{(uint16_t)offsetof(InteractiveObject, _filterLocBd), 0},
 	{(uint16_t)offsetof(InteractiveObject, _cacheBd), 0},
 	{(uint16_t)offsetof(InteractiveObject, _ct), 0},
+	{(uint16_t)offsetof(InteractiveObject, nativeProjection), 1},
 	{(uint16_t)offsetof(InteractiveObject, _hitBox), 0},
 	{(uint16_t)offsetof(InteractiveObject, holder), 0},
 	{(uint16_t)offsetof(InteractiveObject, focusRect), 1},
@@ -72,7 +73,7 @@ const As3Class InteractiveObject_class = {
 	"InteractiveObject", &DisplayObject_class, (void *(*)(void))InteractiveObject_new,
 	.gvt = &InteractiveObject_gvt,
 	.gcRefs = InteractiveObject_gcRefs,
-	.gcRefCount = 24,
+	.gcRefCount = 25,
 	.qualified = "flash.display::InteractiveObject",
 };
 

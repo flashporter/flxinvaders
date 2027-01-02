@@ -214,14 +214,14 @@ Program3D *Context3D_createProgram(Context3D *self)
 VertexBuffer3D *Context3D_createVertexBuffer(Context3D *self, int32_t numVertices, int32_t data32PerVertex, const char *bufferUsage)
 {
 	AS3_SELF(self);
-	return VertexBuffer3D_new(numVertices, data32PerVertex);
+	return VertexBuffer3D_new(numVertices, data32PerVertex, bufferUsage);
 	return NULL;
 }
 
 IndexBuffer3D *Context3D_createIndexBuffer(Context3D *self, int32_t numIndices, const char *bufferUsage)
 {
 	AS3_SELF(self);
-	return IndexBuffer3D_new(numIndices);
+	return IndexBuffer3D_new(numIndices, bufferUsage);
 	return NULL;
 }
 

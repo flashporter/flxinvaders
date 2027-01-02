@@ -71,6 +71,7 @@ static const As3GcRef Sprite_gcRefs[] = {
 	{(uint16_t)offsetof(Sprite, _filterLocBd), 0},
 	{(uint16_t)offsetof(Sprite, _cacheBd), 0},
 	{(uint16_t)offsetof(Sprite, _ct), 0},
+	{(uint16_t)offsetof(Sprite, nativeProjection), 1},
 	{(uint16_t)offsetof(Sprite, _hitBox), 0},
 	{(uint16_t)offsetof(Sprite, holder), 0},
 	{(uint16_t)offsetof(Sprite, focusRect), 1},
@@ -88,7 +89,7 @@ const As3Class Sprite_class = {
 	"Sprite", &DisplayObjectContainer_class, (void *(*)(void))Sprite_new,
 	.gvt = &Sprite_gvt,
 	.gcRefs = Sprite_gcRefs,
-	.gcRefCount = 31,
+	.gcRefCount = 32,
 	.qualified = "flash.display::Sprite",
 };
 

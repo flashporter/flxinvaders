@@ -66,6 +66,7 @@ static const As3GcRef FlxWindow_gcRefs[] = {
 	{(uint16_t)offsetof(FlxWindow, _filterLocBd), 0},
 	{(uint16_t)offsetof(FlxWindow, _cacheBd), 0},
 	{(uint16_t)offsetof(FlxWindow, _ct), 0},
+	{(uint16_t)offsetof(FlxWindow, nativeProjection), 1},
 	{(uint16_t)offsetof(FlxWindow, _hitBox), 0},
 	{(uint16_t)offsetof(FlxWindow, holder), 0},
 	{(uint16_t)offsetof(FlxWindow, focusRect), 1},
@@ -92,7 +93,7 @@ const As3Class FlxWindow_class = {
 	"FlxWindow", &Sprite_class, NULL,
 	.gvt = &FlxWindow_gvt,
 	.gcRefs = FlxWindow_gcRefs,
-	.gcRefCount = 40,
+	.gcRefCount = 41,
 	.qualified = "org.flixel.system::FlxWindow",
 };
 

@@ -10,6 +10,7 @@
  */
 #include "stage3d.h"
 #include "../as3/as3rt.h"
+#include "../as3/plain.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -2927,6 +2928,7 @@ bool (*Stage3D_hwDrawHook)(BitmapData *target, BitmapData *depthTarget, BitmapDa
 	int32_t stencilFrontCompare, int32_t stencilFrontPass, int32_t stencilFrontDepthFail, int32_t stencilFrontStencilFail,
 	int32_t stencilBackCompare, int32_t stencilBackPass, int32_t stencilBackDepthFail, int32_t stencilBackStencilFail,
 	int32_t stencilRef, int32_t stencilReadMask, int32_t stencilWriteMask);
+uint32_t Stage3D_cpuDraws; /* draws that the hook refused, so the CPU made them (runtime.log) */
 bool (*Stage3D_hwHasBackBufferHook)(const BitmapData *backBuffer);
 bool (*Stage3D_hwReadBackHook)(BitmapData *backBuffer, BitmapData *destination);
 void (*Stage3D_hwDisposeHook)(const void *key, int32_t kind);
@@ -3124,6 +3126,11 @@ static void s3d_etc1_read(const BitmapData *bd, uint32_t *px)
 	}
 }
 
+void Stage3DRender_etc1Read(const BitmapData *bd, uint32_t *px)
+{
+	s3d_etc1_read(bd, px);
+}
+
 /* The blocks are kept as they are (2026-12-22, Samorost 1): the 3DS's GPU reads ETC1 itself, at 1 byte a pixel instead of
  * 4 in the heap and 4 more in the linear heap, and nothing is decoded; who needs the pixels has them made then. */
 static BitmapData *s3d_etc1_texture(int32_t width, int32_t height, const As3Bytes *data, int32_t byteOffset, bool alpha)
@@ -3200,7 +3207,7 @@ static inline uint32_t premultiplied(uint32_t p)
 
 void Stage3DRender_texturePremultiply(BitmapData *picture)
 {
-	if (picture == NULL || !picture->transparent || picture->width <= 0 || picture->height <= 0) {
+	if (picture == NULL || !picture->transparent || picture->etc != NULL || picture->width <= 0 || picture->height <= 0) {
 		return;
 	}
 	BITMAP_READ(picture);
@@ -3227,6 +3234,18 @@ void Stage3DRender_textureUpdate(BitmapData *dst, const BitmapData *src)
 {
 	if (dst == NULL || src == NULL || dst == src || dst->width != src->width || dst->height != src->height ||
 		dst->width <= 0 || dst->height <= 0) {
+		return;
+	}
+	if (src->etc != NULL) {
+		dst->pixels = NULL;
+		dst->packed = NULL;
+		dst->viewPixels = NULL;
+		dst->viewOf = NULL;
+		dst->solid = false;
+		dst->etcAlpha = src->etcAlpha;
+		dst->etcLevels = src->etcLevels;
+		as3_store_ptr(&dst->etc, src->etc);
+		dst->gen++;
 		return;
 	}
 	BitmapData *s = (BitmapData *)src;
@@ -3358,13 +3377,26 @@ BitmapData *Stage3DRender_textureFromByteArray(int32_t width, int32_t height, in
 	return bd;
 }
 
-/* Incremented on every Stage3D buffer upload: the PICA buffer cache skips re-hashing contents
- * while this generation is unchanged (see s3d_get_vbo / s3d_get_ibo). */
+/* Incremented on every Stage3D buffer upload, and kept for the buffer it went to: the PICA buffer cache does not look at the
+ * contents again while nothing was written into them (see s3d_buf_known). */
 uint32_t Stage3D_bufferGen = 1;
+AS3_PLAIN uint32_t Stage3D_bufferFilled[STAGE3D_BUFFER_PLACES];
+AS3_PLAIN uint8_t Stage3D_bufferDynamic[STAGE3D_BUFFER_PLACES];
+
+static void stage3d_buffer_filled(const void *buffer)
+{
+	Stage3D_bufferFilled[Stage3D_bufferPlace(buffer)] = ++Stage3D_bufferGen;
+}
+
+void Stage3DRender_bufferMade(As3Bytes *buffer, bool dynamic)
+{
+	stage3d_buffer_filled(buffer); /* (its address may have been another's) */
+	Stage3D_bufferDynamic[Stage3D_bufferPlace(buffer)] = dynamic;
+}
 
 void Stage3DRender_copyFloats(As3Bytes *dst, int32_t dstAt, As3List *src, int32_t count)
 {
-	Stage3D_bufferGen++;
+	stage3d_buffer_filled(dst);
 	if (dst == NULL || src == NULL || count <= 0 || dstAt < 0) {
 		return;
 	}
@@ -3423,7 +3455,7 @@ void Stage3DRender_copyFloats(As3Bytes *dst, int32_t dstAt, As3List *src, int32_
 
 void Stage3DRender_copyFloatBytes(As3Bytes *dst, int32_t dstAt, As3Bytes *src, uint32_t byteOffset, int32_t count)
 {
-	Stage3D_bufferGen++;
+	stage3d_buffer_filled(dst);
 	if (dst == NULL || src == NULL || count <= 0 || dstAt < 0) {
 		return;
 	}
@@ -3458,7 +3490,7 @@ void Stage3DRender_copyFloatBytes(As3Bytes *dst, int32_t dstAt, As3Bytes *src, u
 
 void Stage3DRender_copyIndices(As3Bytes *dst, int32_t dstAt, As3List *src, int32_t count)
 {
-	Stage3D_bufferGen++;
+	stage3d_buffer_filled(dst);
 	if (dst == NULL || src == NULL || count <= 0 || dstAt < 0) {
 		return;
 	}
@@ -3506,7 +3538,7 @@ void Stage3DRender_copyIndices(As3Bytes *dst, int32_t dstAt, As3List *src, int32
 /* IndexBuffer3D.uploadFromByteArray: vertex numbers of 16 bits, low byte first, whatever the ByteArray's endian */
 void Stage3DRender_copyIndexBytes(As3Bytes *dst, int32_t dstAt, As3Bytes *src, uint32_t byteOffset, int32_t count)
 {
-	Stage3D_bufferGen++;
+	stage3d_buffer_filled(dst);
 	if (dst == NULL || src == NULL || count <= 0 || dstAt < 0) {
 		return;
 	}
@@ -3530,7 +3562,7 @@ void Stage3DRender_copyIndexBytes(As3Bytes *dst, int32_t dstAt, As3Bytes *src, u
 
 void Stage3DRender_copyNumbers(As3List *dst, int32_t dstAt, As3List *src, int32_t count)
 {
-	Stage3D_bufferGen++;
+	stage3d_buffer_filled(dst);
 	if (dst == NULL || src == NULL || count <= 0 || dstAt < 0) {
 		return;
 	}
@@ -3879,6 +3911,7 @@ static void s3d_render_draw(BitmapData *target, BitmapData *depthTarget, BitmapD
 		stencilRef, stencilReadMask, stencilWriteMask)) {
 		return;
 	}
+	Stage3D_cpuDraws += useHooks && Stage3D_hwDrawHook != NULL;
 	const AgalProgram *vertex = agal_cached(vertexProgram);
 	const AgalProgram *fragment = agal_cached(fragmentProgram);
 	if (vertex == NULL || fragment == NULL || vertex->code == NULL || fragment->code == NULL) {

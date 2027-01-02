@@ -171,6 +171,7 @@ static const As3GcRef DisplayObject_gcRefs[] = {
 	{(uint16_t)offsetof(DisplayObject, _filterLocBd), 0},
 	{(uint16_t)offsetof(DisplayObject, _cacheBd), 0},
 	{(uint16_t)offsetof(DisplayObject, _ct), 0},
+	{(uint16_t)offsetof(DisplayObject, nativeProjection), 1},
 	{(uint16_t)offsetof(DisplayObject, _hitBox), 0},
 	{(uint16_t)offsetof(DisplayObject, holder), 0},
 };
@@ -178,7 +179,7 @@ const As3Class DisplayObject_class = {
 	"DisplayObject", &EventDispatcher_class, (void *(*)(void))DisplayObject_new,
 	.gvt = &DisplayObject_gvt,
 	.gcRefs = DisplayObject_gcRefs,
-	.gcRefCount = 21,
+	.gcRefCount = 22,
 	.qualified = "flash.display::DisplayObject",
 };
 
@@ -4499,6 +4500,7 @@ void DisplayObject_fields(DisplayObject *self)
 	self->_cacheMty = 0;
 	self->_cacheHasM = false;
 	self->_cacheFrame = (-1);
+	self->nativeProjection = ANY_NULL;
 	self->_movedAt = 0;
 	self->_insideAt = 0;
 	self->lively = false;

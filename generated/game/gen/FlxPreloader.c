@@ -67,6 +67,7 @@ static const As3GcRef FlxPreloader_gcRefs[] = {
 	{(uint16_t)offsetof(FlxPreloader, _filterLocBd), 0},
 	{(uint16_t)offsetof(FlxPreloader, _cacheBd), 0},
 	{(uint16_t)offsetof(FlxPreloader, _ct), 0},
+	{(uint16_t)offsetof(FlxPreloader, nativeProjection), 1},
 	{(uint16_t)offsetof(FlxPreloader, _hitBox), 0},
 	{(uint16_t)offsetof(FlxPreloader, holder), 0},
 	{(uint16_t)offsetof(FlxPreloader, focusRect), 1},
@@ -102,7 +103,7 @@ const As3Class FlxPreloader_class = {
 	"FlxPreloader", &MovieClip_class, (void *(*)(void))FlxPreloader_new,
 	.gvt = &FlxPreloader_gvt,
 	.gcRefs = FlxPreloader_gcRefs,
-	.gcRefCount = 50,
+	.gcRefCount = 51,
 	.qualified = "org.flixel.system::FlxPreloader",
 };
 

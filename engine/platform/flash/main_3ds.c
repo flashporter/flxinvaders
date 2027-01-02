@@ -79,6 +79,7 @@ static void joblog_write(bool all)
 #include "../3ds/opendsp.h"
 #include "../3ds/screen3ds.h"
 #include "../3ds/gpu3ds.h"
+#include "../3ds/gpuwait.h"
 #include "../3ds/asynclog.h"
 #include "../3ds/plays.h"
 #include "../common/playlog.h"
@@ -294,8 +295,8 @@ static void problem(const char *kind, const char *text)
    goes on in this very moment could break one line of it) */
 static void stuck(uint32_t frame, int seconds)
 {
-	char text[80];
-	snprintf(text, sizeof text, "no new frame for %d s after frame %lu", seconds, (unsigned long)frame);
+	char text[140];
+	GpuWait_stuckLine(text, sizeof text, (const gxCmdQueue_s *)__C3D_Context, seconds, (unsigned long)frame);
 	problem("stuck", text);
 }
 
@@ -373,10 +374,24 @@ static volatile struct {
 	u64 flush, logs, saves;
 } awayTicks;
 
+/* aptMainLoop is the main loop's own, between two frames. The software keyboard calls it too, in the middle of one */
+static bool betweenFrames;
+static bool main_loop(void)
+{
+	betweenFrames = true;
+	const bool on = aptMainLoop();
+	betweenFrames = false;
+	return on;
+}
+
 static void apt_hook(APT_HookType type, void *param)
 {
 	(void)param;
 	if (type == APTHOOK_ONSUSPEND || type == APTHOOK_ONSLEEP) {
+		/* the last frame may still be on the GPU. citro3d waits for it before the HOME menu, but not before sleep; the
+		   system then stops a job in the middle, and its end never comes (CitroGX, "HOME and the lid"). At most 250 ms:
+		   a GPU that stands still must not keep the lid from working */
+		gxCmdQueueWait((gxCmdQueue_s *)__C3D_Context, SYSCLOCK_ARM11 / 4);
 		u64 start = svcGetSystemTick();
 		Lead_pause(true);
 		AsyncLog_away(true);
@@ -388,6 +403,9 @@ static void apt_hook(APT_HookType type, void *param)
 		u64 flushed = svcGetSystemTick();
 		AsyncLog_sync();
 		u64 synced = svcGetSystemTick();
+		if (betweenFrames) {
+			Flash_keepSaves(); /* nobody may come back: the battery, the card taken out */
+		}
 		NativeFile_settle();
 		awayTicks.sleep = type == APTHOOK_ONSLEEP;
 		awayTicks.flush = flushed - start;
@@ -1302,7 +1320,7 @@ int main(void)
 	u64 playUpload = 0;    /* bytes of CPU pixels uploaded to textures */
 
 	const char *leftBy = "the system: closed from the HOME menu or switched off"; /* (aptMainLoop said no) */
-	while (aptMainLoop()) {
+	while (main_loop()) {
 		aheadTick();
 		if (appWasAway && !autotest) {
 			appWasAway = false;
@@ -1893,6 +1911,13 @@ int main(void)
 					beginWait = screenWait = 0;
 					gpuDrawSum = gpuDrawMax = 0, gpuDrawN = 0;
 				}
+				{ /* (after "GPU drawing": the measured time it belongs to) */
+					char s3d[400];
+					Gpu3ds_stage3dReport(s3d, sizeof s3d, (uint32_t)STAT_FRAMES);
+					if (s3d[0] != '\0') {
+						fprintf(rlog, "   stage3d/frame: %s\n", s3d);
+					}
+				}
 				if (Gpu3ds_profiling || !autotest) { /* the player's CPU time by eye and kind (platform/3ds/gpu.c) */
 					char gp[700];
 					Gpu3ds_profReport(gp, sizeof gp);
@@ -2158,6 +2183,7 @@ int main(void)
 		}
 	}
 
+	Flash_keepSaves(); /* (closed from the HOME menu: the program comes here too) */
 	NativeFile_settle();
 	Lead_exit();
 	if (rlog != NULL) {

@@ -63,6 +63,7 @@ static const As3GcRef SwfVideo_gcRefs[] = {
 	{(uint16_t)offsetof(SwfVideo, _filterLocBd), 0},
 	{(uint16_t)offsetof(SwfVideo, _cacheBd), 0},
 	{(uint16_t)offsetof(SwfVideo, _ct), 0},
+	{(uint16_t)offsetof(SwfVideo, nativeProjection), 1},
 	{(uint16_t)offsetof(SwfVideo, _hitBox), 0},
 	{(uint16_t)offsetof(SwfVideo, holder), 0},
 	{(uint16_t)offsetof(SwfVideo, _camera), 1},
@@ -73,7 +74,7 @@ const As3Class SwfVideo_class = {
 	"SwfVideo", &Video_class, NULL,
 	.gvt = &SwfVideo_gvt,
 	.gcRefs = SwfVideo_gcRefs,
-	.gcRefCount = 24,
+	.gcRefCount = 25,
 	.qualified = "flash.display::SwfVideo",
 };
 

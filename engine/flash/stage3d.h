@@ -85,6 +85,7 @@ extern bool (*Stage3D_hwDrawHook)(BitmapData *target, BitmapData *depthTarget, B
 	int32_t stencilFrontCompare, int32_t stencilFrontPass, int32_t stencilFrontDepthFail, int32_t stencilFrontStencilFail,
 	int32_t stencilBackCompare, int32_t stencilBackPass, int32_t stencilBackDepthFail, int32_t stencilBackStencilFail,
 	int32_t stencilRef, int32_t stencilReadMask, int32_t stencilWriteMask);
+extern uint32_t Stage3D_cpuDraws; /* draws that Stage3D_hwDrawHook refused, so the CPU made them */
 extern bool (*Stage3D_hwHasBackBufferHook)(const BitmapData *backBuffer);
 /* Optional hardware read-back for Context3D.drawToBitmapData: returns true when it filled destination. */
 extern bool (*Stage3D_hwReadBackHook)(BitmapData *backBuffer, BitmapData *destination);
@@ -112,6 +113,18 @@ void Stage3DRender_copyMatrixTo(As3List *dst, int32_t dstAt, As3List *src, bool 
 void Stage3DRender_mulMatrix(As3List *out, As3List *a, As3List *b);
 /* Matrix3D.invert: false when |determinant| < 1e-12; otherwise m becomes its inverse */
 bool Stage3DRender_invertMatrix(As3List *m);
+/* Vertex and index buffers of a hardware backend's cache: when each was filled last, by its address (two may share a place: one is
+   then looked at again though the other was filled). Stage3D_bufferGen counts the uploads of all. */
+#define STAGE3D_BUFFER_PLACES 1024
+extern uint32_t Stage3D_bufferGen, Stage3D_bufferFilled[STAGE3D_BUFFER_PLACES];
+extern uint8_t Stage3D_bufferDynamic[STAGE3D_BUFFER_PLACES];
+static inline uint32_t Stage3D_bufferPlace(const void *buffer)
+{
+	uintptr_t k = (uintptr_t)buffer;
+	return (uint32_t)(((k >> 4) ^ (k >> 14) ^ (k >> 24)) & (STAGE3D_BUFFER_PLACES - 1u));
+}
+/* Context3D.createVertexBuffer / createIndexBuffer: dynamic is Context3DBufferUsage.DYNAMIC_DRAW */
+void Stage3DRender_bufferMade(As3Bytes *buffer, bool dynamic);
 void Stage3DRender_copyFloats(As3Bytes *dst, int32_t dstAt, As3List *src, int32_t count);
 void Stage3DRender_copyFloatBytes(As3Bytes *dst, int32_t dstAt, As3Bytes *src, uint32_t byteOffset, int32_t count);
 void Stage3DRender_copyIndices(As3Bytes *dst, int32_t dstAt, As3List *src, int32_t count);

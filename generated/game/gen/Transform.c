@@ -4,12 +4,11 @@
 static const As3GcRef Transform_gcRefs[] = {
 	{(uint16_t)offsetof(Transform, _o), 0},
 	{(uint16_t)offsetof(Transform, _m3), 0},
-	{(uint16_t)offsetof(Transform, _pp), 0},
 };
 const As3Class Transform_class = {
 	"Transform", NULL, NULL,
 	.gcRefs = Transform_gcRefs,
-	.gcRefCount = 3,
+	.gcRefCount = 2,
 	.qualified = "flash.geom::Transform",
 };
 
@@ -42,17 +41,27 @@ void Transform_set_matrix3D(Transform *self, Matrix3D *value)
 	AS3_STORE_FIELD(Matrix3D *, self, self->_m3, value);
 }
 
+/* the object keeps it (a Transform is new at every read). The root of a SWF has one of its own, to the middle of */
+/* the stage; another object has none until it is given one (T_RootProjection) */
 PerspectiveProjection *Transform_get_perspectiveProjection(Transform *self)
 {
+	PerspectiveProjection *made = NULL;
+	PerspectiveProjection *_t1;
+	Number _t2;
 	AS3_SELF(self);
-	return self->_pp;
+	if ((any_is_null(AS3_NN(DisplayObject *, self->_o)->nativeProjection) && (DisplayObject_get_root(self->_o) == self->_o)) && (DisplayObject_nativeStage((DisplayObject *)self->_o) != NULL)) {
+		made = PerspectiveProjection_new();
+		_t1 = made, AS3_STORE_FIELD(Point *, AS3_NN(PerspectiveProjection *, _t1), AS3_NN(PerspectiveProjection *, _t1)->projectionCenter, (_t2 = ((Number)(AS3_NN(Stage *, DisplayObject_nativeStage((DisplayObject *)self->_o))->stageWidth) / 2), Point_alloc(_t2, ((Number)(AS3_NN(Stage *, DisplayObject_nativeStage((DisplayObject *)self->_o))->stageHeight) / 2))));
+		AS3_STORE_WB_ANY(AS3_NN(DisplayObject *, self->_o)->nativeProjection, any_obj(made));
+	}
+	return AS3_AS(any_to_inst(AS3_NN(DisplayObject *, self->_o)->nativeProjection), PerspectiveProjection);
 	return NULL;
 }
 
 void Transform_set_perspectiveProjection(Transform *self, PerspectiveProjection *value)
 {
 	AS3_SELF(self);
-	AS3_STORE_FIELD(PerspectiveProjection *, self, self->_pp, value);
+	AS3_STORE_WB_ANY(AS3_NN(DisplayObject *, self->_o)->nativeProjection, any_obj(value));
 }
 
 Matrix3D *Transform_getRelativeMatrix3D(Transform *self, DisplayObject *relativeTo)

@@ -86,6 +86,7 @@ static const As3GcRef MovieClip_gcRefs[] = {
 	{(uint16_t)offsetof(MovieClip, _filterLocBd), 0},
 	{(uint16_t)offsetof(MovieClip, _cacheBd), 0},
 	{(uint16_t)offsetof(MovieClip, _ct), 0},
+	{(uint16_t)offsetof(MovieClip, nativeProjection), 1},
 	{(uint16_t)offsetof(MovieClip, _hitBox), 0},
 	{(uint16_t)offsetof(MovieClip, holder), 0},
 	{(uint16_t)offsetof(MovieClip, focusRect), 1},
@@ -114,7 +115,7 @@ const As3Class MovieClip_class = {
 	"MovieClip", &Sprite_class, (void *(*)(void))MovieClip_new,
 	.gvt = &MovieClip_gvt,
 	.gcRefs = MovieClip_gcRefs,
-	.gcRefCount = 43,
+	.gcRefCount = 44,
 	.qualified = "flash.display::MovieClip",
 };
 
@@ -325,6 +326,7 @@ void MovieClip_entered(MovieClip *self, int32_t from)
 		List_push(AS3_NN(As3List *, MovieClip__due), dyn_index_n(&MovieClip_class, self->_scripts, self->_frame));
 		List_push(AS3_NN(As3List *, MovieClip__dueOf), any_obj(self));
 		self->_dueRound = MovieClip__round;
+		self->_bornDue = (self->_playDue = false);
 	}
 }
 
@@ -571,11 +573,72 @@ void MovieClip_goTo(MovieClip *self, int32_t frame, bool plays)
 		self->_sentPlays = plays;
 		return;
 	}
+	if (self->_bornDue && (frame != self->_frame)) {
+		MovieClip_runBorn((MovieClip *)self);
+	}
+	/* Flash Player runs a script only of the frame its clip is on when the scripts run: one the playhead came to */
+	/* and an ENTER_FRAME listener left again does not (Arachnophilia, T_FrameLeftInEnterFrame) */
+	if (self->_playDue && (frame != self->_frame)) {
+		MovieClip_dropDue((MovieClip *)self);
+	}
 	was = self->_frame;
 	self->_frame = frame;
 	self->_playing = plays;
 	MovieClip_moving((MovieClip *)self);
 	MovieClip_entered((MovieClip *)self, was);
+}
+
+/* Flash Player: a new clip's script of its first frame is not run after the code has sent the clip on. Sugar Sugar's */
+/* intro was `new`, then gotoAndPlay(2); the queued stop() of frame 1 ran afterwards and held it there (T_NewClipSentOn). */
+/* ADAPTATION: Flash runs it while the clip is made; here it runs before the clip leaves that frame */
+void MovieClip_dropDue(MovieClip *self)
+{
+	int32_t at = 0;
+	AS3_SELF(self);
+	self->_playDue = false;
+	at = List_indexOf(AS3_NN(As3List *, MovieClip__dueOf), any_obj(self));
+	if (at >= 0) {
+		List_spliceDrop(AS3_NN(As3List *, MovieClip__due), at, 1, NULL);
+		List_spliceDrop(AS3_NN(As3List *, MovieClip__dueOf), at, 1, NULL);
+	}
+}
+
+void MovieClip_runBorn(MovieClip *self)
+{
+	int32_t volatile at = 0;
+	Any volatile script = ANY_NULL;
+	MovieClip *volatile by = NULL;
+	AS3_SELF(self);
+	self->_bornDue = false;
+	at = List_indexOf(AS3_NN(As3List *, MovieClip__dueOf), any_obj(self));
+	if (at < 0) {
+		return;
+	}
+	script = as3_as_value(List_get(MovieClip__due, at), any_class(&As3Closure_class));
+	List_spliceDrop(AS3_NN(As3List *, MovieClip__due), at, 1, NULL);
+	List_spliceDrop(AS3_NN(As3List *, MovieClip__dueOf), at, 1, NULL);
+	by = MovieClip__running;
+	MovieClip__running = self;
+	self->_sentTo = 0;
+	{
+		As3Try _try1;
+		bool _try1_pass = false;
+		as3_try_enter(&_try1);
+		if (setjmp(_try1.jb) == 0) {
+			any_callv(script, 0, NULL);
+			as3_try_leave();
+		}
+		else if (true) {
+			Any err = _try1.error;
+			(void)err;
+			NativeError_uncaught(err);
+		}
+		else
+			_try1_pass = true; /* no catch for this error: on to the next try, after finally */
+		if (_try1_pass)
+			as3_throw(_try1.error);
+	}
+	MovieClip__running = by;
 }
 
 /* once per stage frame, before ENTER_FRAME (Flash moves the playheads first). At the last frame the */
@@ -789,6 +852,8 @@ bool MovieClip_advance(MovieClip *self)
 		was = self->_frame;
 		self->_frame = AS3_INT(((was < self->_frames) ? (Number)(((int64_t)was + 1)) : 1));
 		MovieClip_entered((MovieClip *)self, was);
+		self->_playDue = (self->_dueRound == MovieClip__round);
+		/* (it returned above unless entered() queued a script now) */
 		return true;
 	}
 	if (self->_frame < self->_frames) {
@@ -825,6 +890,7 @@ void MovieClip_addFrameScript(MovieClip *self, As3List *args)
 				List_push(AS3_NN(As3List *, MovieClip__due), List_getN(args, (Number)(((int64_t)i + 1))));
 				List_push(AS3_NN(As3List *, MovieClip__dueOf), any_obj(self));
 				self->_dueRound = MovieClip__round;
+				self->_bornDue = true;
 			}
 		} else if ((AS3_INT(List_getNum(args, i)) == 0) && as3_is(any_to_inst(List_getN(args, (Number)(((int64_t)i + 1)))), &As3Closure_class)) {
 			List_push(AS3_NN(As3List *, MovieClip__due), List_getN(args, (Number)(((int64_t)i + 1))));
@@ -927,6 +993,8 @@ void MovieClip_fields(MovieClip *self)
 	self->_sentTo = 0;
 	self->_sentPlays = false;
 	self->_dueRound = 0;
+	self->_bornDue = false;
+	self->_playDue = false;
 	self->_swfDrop = ANY_NULL;
 	self->trackAsMenu = false;
 }

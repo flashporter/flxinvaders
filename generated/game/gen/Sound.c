@@ -32,7 +32,7 @@ static const As3GcRef Sound_gcRefs[] = {
 	{(uint16_t)offsetof(Sound, _dispatchTarget), 1},
 	{(uint16_t)offsetof(Sound, _pcm), 0},
 	{(uint16_t)offsetof(Sound, url), 0},
-	{(uint16_t)offsetof(Sound, id3), 1},
+	{(uint16_t)offsetof(Sound, id3), 0},
 };
 const As3Class Sound_class = {
 	"Sound", &EventDispatcher_class, NULL,
@@ -263,7 +263,7 @@ void Sound_fields(Sound *self)
 	self->_id = (-1);
 	self->isBuffering = false;
 	self->isURLInaccessible = false;
-	AS3_STORE_WB_ANY(self->id3, any_obj(Dict_new()));
+	AS3_STORE_FIELD(ID3Info *, self, self->id3, ID3Info_new());
 }
 
 bool Sound_inited;

@@ -68,6 +68,7 @@ static const As3GcRef Watch_gcRefs[] = {
 	{(uint16_t)offsetof(Watch, _filterLocBd), 0},
 	{(uint16_t)offsetof(Watch, _cacheBd), 0},
 	{(uint16_t)offsetof(Watch, _ct), 0},
+	{(uint16_t)offsetof(Watch, nativeProjection), 1},
 	{(uint16_t)offsetof(Watch, _hitBox), 0},
 	{(uint16_t)offsetof(Watch, holder), 0},
 	{(uint16_t)offsetof(Watch, focusRect), 1},
@@ -97,7 +98,7 @@ const As3Class Watch_class = {
 	"Watch", &FlxWindow_class, NULL,
 	.gvt = &Watch_gvt,
 	.gcRefs = Watch_gcRefs,
-	.gcRefCount = 43,
+	.gcRefCount = 44,
 	.qualified = "org.flixel.system.debug::Watch",
 };
 

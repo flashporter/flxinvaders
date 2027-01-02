@@ -523,8 +523,12 @@ static As3Xml *xml_element(const char **pp, XmlNames *known, int depth)
 				xml_fault(known, 1091, NULL, NULL);
 			}
 			size_t n = e ? (size_t)(e - p - 9) : strlen(p + 9);
+			bool only = x->childList->length == 0 && x->text[0] == 0; /* nothing before it */
 			xml_add_text(x, bytes_dup(p + 9, (size_t)n), true); /* CDATA is text (nodeKind "text"), one run with the text around it */
 			p = e ? e + 3 : p + strlen(p);
+			if (only && x->childList->length == 0 && strncmp(p, "</", 2) == 0) { /* and nothing after it */
+				x->cdata = true;
+			}
 			continue;
 		}
 		/* a comment may be the last thing in its element, or have text after it. Skipped by xml_element, which wants an element
@@ -1241,6 +1245,7 @@ As3Xml *Xml_copy(const As3Xml *x)
 	c->attribute = x->attribute;
 	c->text = x->text;
 	c->kind = x->kind;
+	c->cdata = x->cdata;
 	c->attribute = x->attribute;
 	if (x->attrCount > 0) {
 		xml_attrs(c, x->attrNames, x->attrValues, x->attrCount);
@@ -1347,11 +1352,19 @@ static void xml_write(StrBuf *s, const As3Xml *x, int depth)
 		xml_escape_into(s, value, true);
 		sb_add(s, "\"");
 	}
-	if (x->childList->length == 0 && x->text[0] == 0) {
+	if (x->childList->length == 0 && x->text[0] == 0 && !x->cdata) {
 		sb_add(s, "/>");
 		return;
 	}
 	sb_add(s, ">");
+	if (x->childList->length == 0 && x->cdata) { /* Flash: a CDATA section stays one */
+		sb_add(s, "<![CDATA[");
+		sb_add(s, x->text);
+		sb_add(s, "]]></");
+		sb_add(s, x->name);
+		sb_add(s, ">");
+		return;
+	}
 	uint32_t count = x->childList->length;
 	/* E4X 10.2.1: the children go on lines of their own unless there is one and it is text. A text kept alone in text
 	   (xml_text_child) is such a one; with child nodes each text is one of them, in its place (X-03) */
@@ -1712,6 +1725,7 @@ As3Xml *Xml_setChildren(As3Xml *x, Any value)
 	}
 	x->childList = &xmlNoChildren;
 	x->text = "";
+	x->cdata = false;
 	for (uint32_t i = 0; i < nodes->length; i++) { /* (x's own children among them have left it already) */
 		As3Xml *c = LIST_AT(nodes, i).u.p;
 		if (c->parentNode == x) {

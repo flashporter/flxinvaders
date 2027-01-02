@@ -13,6 +13,13 @@
 #ifndef AS3RT_H
 #define AS3RT_H
 #include "as3.h"
+
+/* a part of a long data table (as2c split_tables): kept out of line, so the caller stays small */
+#ifdef _MSC_VER
+#define AS3_NOINLINE __declspec(noinline)
+#else
+#define AS3_NOINLINE __attribute__((noinline))
+#endif
 #include <setjmp.h> /* try / catch: As3Try */
 
 /* ---- Any ---------------------------------------------------------------------------- */
@@ -1078,6 +1085,8 @@ typedef struct As3Xml {
 	   keeps its text in text alone: that is its one text child, made when asked for (children(), text()). Once it has a
 	   child node, each text is a node there, in its place, and text is still all of them one after the other. */
 	uint8_t kind;
+	/* an element whose text was one CDATA section and nothing else: written as one again (T_XmlCdata) */
+	bool cdata;
 } As3Xml;
 enum { XML_ELEMENT = 0, XML_TEXT = 1 };
 
@@ -1563,6 +1572,10 @@ void as3_throw(Any error);
  * as3_throw removes the try it jumps to; a return / break out of a try body calls as3_try_leave() first. */
 Number as3_struct_num(const void *p);
 Any as3_undefined_name(const char *name); /* ReferenceError #1065 */
+Any as3_write_only(const char *name);     /* ReferenceError #1077 */
+Any as3_not_constructor(const char *name); /* TypeError #1064 */
+/* Class.name where name is an instance member: ReferenceError #1056 written, #1069 read */
+Any as3_no_static(const char *name, int error);
 /* the same in code of a dynamic class: `self` may have been given a property of that name (AVM2 looks through the scopes) */
 Any as3_undefined_name_in(Any self, const char *name);
 Any as3_undefined_owner(Any self, const char *name); /* whose property an assignment to it sets: self's, when it has one */

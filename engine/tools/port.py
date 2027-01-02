@@ -780,7 +780,7 @@ def tr_sources():
         # no library named: the framework sources inside the game are used, else the standard Flixel 2.55
         # (tools/flixel_src/README.md). This old default knows Flixel; another framework sets "libraries".
         libraries = [found[0].parent if found else ENG / "tools/flixel_src/2.55/org/flixel"]
-    return src, [ROOT / l for l in libraries] + [folder for _file, _base, folder in embedded_movies(src)]
+    return src, [ROOT / l for l in libraries] + [folder for _file, _base, folder in embedded_movies(src) if has_sources(folder)]
 
 
 def layer_wrappers():
@@ -920,8 +920,26 @@ def embedded_movies(src):
     return _EMBEDDED[src]
 
 
+def has_abc(swf):
+    """does the SWF carry AS3 code? Art alone (a preloader's pictures) and AS2 movies do not"""
+    abcdump_dir = str(ENG / "tools" / "abcdump")
+    if abcdump_dir not in sys.path:
+        sys.path.insert(0, abcdump_dir)
+    import abcdump
+    return bool(abcdump.abc_blocks(str(swf)))
+
+
+def has_sources(folder):
+    """as2c refuses a library without .as files: a movie of art alone has none"""
+    return any(Path(folder).rglob("*.as"))
+
+
 def export_movie(swf, folder):
-    """the SWF's classes in folder, written again when the SWF or tools/as3export changed"""
+    """the SWF's classes in folder, written again when the SWF or tools/as3export changed; none for one without AS3 code"""
+    if not has_abc(swf):
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir(parents=True)
+        return
     stamp = folder / ".exported_from"
     tool = max(p.stat().st_mtime_ns for p in (ENG / "tools/as3export").glob("*.py"))
     key = "%s %d %d %d" % (swf.resolve(), swf.stat().st_size, swf.stat().st_mtime_ns, tool)
@@ -989,6 +1007,11 @@ def translated_movies():
                 cls = class_after(text[m.end():])
                 doc = (pkg.group(1) + "." + cls) if pkg and pkg.group(1) else cls
                 break
+        if doc is None and not any(cid == 0 for cid, _parts in symbols.display_classes(swf)):
+            # no document class (art alone, AS2, or AS3 in frame scripts only): Flash plays its root as a plain
+            # MovieClip (symbols.root_source), here one class per movie; AS2 code in it does not run
+            doc = name + "_root"
+            write_if_changed(loaders / (doc + ".as"), symbols.root_source(swf, name=doc))
         if doc is None:
             fail("port.json translated.movies: %s has no document class ([SWF] metadata) after export" % swf)
         short = doc.split(".")[-1]
@@ -1031,7 +1054,9 @@ def swf_document(src):
         args = dict(re.findall(r'(\w+)\s*=\s*"([^"]*)"', m.group(1)))
         cls = class_after(text[m.end():])
         fr = re.search(r'\[Frame\s*\(\s*factoryClass\s*=\s*"([\w.]+)"', text)
-        doc = fr.group(1).split(".")[-1] if fr else cls
+        # with its package: two classes may have one name, and the runtime takes a full one (as3_class_named)
+        package = re.search(r"\bpackage\s+([\w.]+)", text)
+        doc = fr.group(1) if fr else package.group(1) + "." + cls if package else cls
         color = args.get("backgroundColor", "#FFFFFF").replace("#", "").replace("0x", "")
         return doc, int(float(args.get("width", 550))), int(float(args.get("height", 400))), int(color, 16), float(args.get("frameRate", 24))
     return None
@@ -1470,7 +1495,8 @@ def as2c_command(src, libraries, out):
         cmd += ["--allow-undefined", *TCFG["allow_undefined"]]
     roots = swf_roots(src)
     for library, root in translated_movies():
-        cmd += ["--library", library]
+        if has_sources(library):
+            cmd += ["--library", library]
         if root:
             roots.append(root)
     if TCFG.get("document"):
@@ -2513,8 +2539,9 @@ def build_hints(text):
 
 
 def show_msvc(text):
-    """cl prints every file name: only warnings and errors"""
+    """cl prints every file name: only warnings and errors, the errors first (80 warnings of one file hid them)"""
     shown = [l for l in text.splitlines() if (" error " in l or " warning " in l or "LNK" in l or "fatal" in l or ": error" in l)]
+    shown.sort(key=lambda l: " warning " in l)  # (a stable sort: each kind in the compiler's order)
     print("\n".join(shown[:80]))
 
 
@@ -2650,6 +2677,11 @@ def compile_changed(pairs, command, how, book, env=None, pch=None):
     return "\n".join(s for s in said if s.strip()), bad
 
 
+# /bigobj: a generated file can pass cl's 65,279 sections an object, C1128 (Caravaneer 2's Texts.c)
+MSVC_HOST_FLAGS = ["/nologo", "/std:c11", "/O2", "/Z7", "/W1", "/bigobj", "/we4013", "/wd4244", "/wd4267", "/wd4996", "/wd4305",
+                   "/D_CRT_SECURE_NO_WARNINGS"]
+
+
 def cmd_host(_a, overrides=True):
     cc = host_compiler()
     if cc is None:
@@ -2660,8 +2692,7 @@ def cmd_host(_a, overrides=True):
     out = host_exe(overrides)
     vendor = ENG / "vendor"
     if cc == "msvc":
-        flags = ["/nologo", "/std:c11", "/O2", "/Z7", "/W1", "/we4013", "/wd4244", "/wd4267", "/wd4996", "/wd4305", "/D_CRT_SECURE_NO_WARNINGS",
-                 f'/I"{vendor}"'] + ['/I"%s"' % d for d in include_roots()] + os.environ.get("PORT_CFLAGS", "").split()  # e.g. -DAS3_ALLOC_STATS (not /D...: Git Bash turns that into a path)
+        flags = MSVC_HOST_FLAGS + [f'/I"{vendor}"'] + ['/I"%s"' % d for d in include_roots()] + os.environ.get("PORT_CFLAGS", "").split()  # e.g. -DAS3_ALLOC_STATS (not /D...: Git Bash turns that into a path)
         env = msvc_env()
         cl, link = (shutil.which(n, path=env["PATH"]) for n in ("cl", "link"))
         if cl is None or link is None:

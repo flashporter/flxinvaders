@@ -63,6 +63,7 @@ static const As3GcRef FlxDebugger_gcRefs[] = {
 	{(uint16_t)offsetof(FlxDebugger, _filterLocBd), 0},
 	{(uint16_t)offsetof(FlxDebugger, _cacheBd), 0},
 	{(uint16_t)offsetof(FlxDebugger, _ct), 0},
+	{(uint16_t)offsetof(FlxDebugger, nativeProjection), 1},
 	{(uint16_t)offsetof(FlxDebugger, _hitBox), 0},
 	{(uint16_t)offsetof(FlxDebugger, holder), 0},
 	{(uint16_t)offsetof(FlxDebugger, focusRect), 1},
@@ -86,7 +87,7 @@ const As3Class FlxDebugger_class = {
 	"FlxDebugger", &Sprite_class, NULL,
 	.gvt = &FlxDebugger_gvt,
 	.gcRefs = FlxDebugger_gcRefs,
-	.gcRefCount = 37,
+	.gcRefCount = 38,
 	.qualified = "org.flixel.system::FlxDebugger",
 };
 

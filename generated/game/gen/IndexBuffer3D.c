@@ -11,20 +11,21 @@ const As3Class IndexBuffer3D_class = {
 	.qualified = "flash.display3D::IndexBuffer3D",
 };
 
-IndexBuffer3D *IndexBuffer3D_new(int32_t numIndices)
+IndexBuffer3D *IndexBuffer3D_new(int32_t numIndices, const char *bufferUsage)
 {
 	IndexBuffer3D *self = as3_alloc_class_obj(sizeof *self);
 	self->klass = &IndexBuffer3D_class;
 	IndexBuffer3D_fields((IndexBuffer3D *)self);
-	IndexBuffer3D_ctor(self, numIndices);
+	IndexBuffer3D_ctor(self, numIndices, bufferUsage);
 	return self;
 }
 
-void IndexBuffer3D_ctor(IndexBuffer3D *self, int32_t numIndices)
+void IndexBuffer3D_ctor(IndexBuffer3D *self, int32_t numIndices, const char *bufferUsage)
 {
 	self->numIndices = numIndices;
 	AS3_STORE_FIELD(As3Bytes *, self, self->data, As3Bytes_new());
 	As3Bytes_set_length(self->data, AS3_UINT(((Number)numIndices * 2)));
+	Stage3DRender_bufferMade(self->data, as3_streq(bufferUsage, Context3DBufferUsage_DYNAMIC_DRAW));
 }
 
 void IndexBuffer3D_uploadFromVector(IndexBuffer3D *self, As3List *source, int32_t startOffset, int32_t count)

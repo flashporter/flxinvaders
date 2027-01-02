@@ -73,6 +73,7 @@ static const As3GcRef Stage_gcRefs[] = {
 	{(uint16_t)offsetof(Stage, _filterLocBd), 0},
 	{(uint16_t)offsetof(Stage, _cacheBd), 0},
 	{(uint16_t)offsetof(Stage, _ct), 0},
+	{(uint16_t)offsetof(Stage, nativeProjection), 1},
 	{(uint16_t)offsetof(Stage, _hitBox), 0},
 	{(uint16_t)offsetof(Stage, holder), 0},
 	{(uint16_t)offsetof(Stage, focusRect), 1},
@@ -99,7 +100,7 @@ const As3Class Stage_class = {
 	"Stage", &DisplayObjectContainer_class, NULL,
 	.gvt = &Stage_gvt,
 	.gcRefs = Stage_gcRefs,
-	.gcRefCount = 40,
+	.gcRefCount = 41,
 	.qualified = "flash.display::Stage",
 };
 

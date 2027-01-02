@@ -496,8 +496,19 @@ static void taken_by_script(Any clip)
 static bool call_value(Avm1 *vm, Any fn, Any thisArg, int argc, const Any *args, Any *out);
 static Any avm1_to_primitive(Any object, int hint);
 static bool avm1_dict_call(Any fn, Any thisArg, int argc, const Any *args, Any *out);
+/* the levels over the movie (loadMovieNum(url, 10)): far above every depth the game uses */
+#define LEVEL_DEPTH 0x7E000000
+
+static bool is_level(Any clip)
+{
+	return is_dict(clip) && any_to_num(Dict_gets(clip.u.p, "@depth")) >= LEVEL_DEPTH;
+}
+
 static const char *target_path(Any clip)
 {
+	if (is_level(clip)) {
+		return as3_strdup(any_to_str(obj_get(clip, "_name")));
+	}
 	Any parent = obj_get(clip, "_parent");
 	if (parent.tag != ANY_T_OBJ) {
 		return as3_strdup("_level0");
@@ -1111,6 +1122,10 @@ static Any var_get1(Avm1 *vm, const char *name)
 	return v;
 }
 
+/* $version and getVersion(): the form "<platform> <major>,<minor>,<build>,<internal>", as flash.system.Capabilities.version
+   (the console has no Flash platform of its own). A movie that finds none takes the player for one too old. */
+#define AVM1_VERSION "3DS 11,0,0,0"
+
 /* one name: the with objects in front of the scope first, then the scopes, then _global */
 static Any var_get_exact(Avm1 *vm, const char *name)
 {
@@ -1120,8 +1135,12 @@ static Any var_get_exact(Avm1 *vm, const char *name)
 	if (strcmp(name, "_global") == 0) { /* one object for every clip and function */
 		return any_obj(vm->global);
 	}
-	if (strcmp(name, "_level0") == 0) { /* the first level is the root of the root clip */
-		return var_get1(vm, "_root");
+	if (strcmp(name, "$version") == 0) {
+		return any_str(AVM1_VERSION);
+	}
+	if (strcmp(name, "_level0") == 0) { /* the movie's root, also where _root is another (_lockroot, a level) */
+		Any top = Dict_gets(vm->global, "@root");
+		return top.tag != ANY_T_UNDEF ? top : var_get1(vm, "_root");
 	}
 	int guard = 0;
 	for (Any o = any_obj(vm->scope); is_dict(o) && guard++ < 1000; o = dict_proto(o.u.p)) {
@@ -1166,7 +1185,7 @@ static Any path_get(Avm1 *vm, const char *path)
 	}
 	while (*p) {
 		const char *end = p;
-		while (*end && *end != '.' && *end != '/') {
+		while (*end && *end != '.' && *end != '/' && *end != ':') { /* ':' is the slash syntax's "a variable of" */
 			end++;
 		}
 		if (end == p) {
@@ -1180,7 +1199,8 @@ static Any path_get(Avm1 *vm, const char *path)
 		}
 		memcpy(part, p, n);
 		part[n] = 0;
-		base = base.tag == ANY_T_UNDEF ? var_get1(vm, part) : obj_get(base, part);
+		base = strcmp(part, "$version") == 0 ? any_str(AVM1_VERSION)
+			: base.tag == ANY_T_UNDEF ? var_get1(vm, part) : obj_get(base, part);
 		p = *end ? end + 1 : end;
 	}
 	return base;
@@ -1194,7 +1214,7 @@ static Any var_get(Avm1 *vm, const char *name)
 			p->bodies[p->currentIdx].varGets++;
 		}
 	}
-	return (strchr(name, '.') != NULL || strchr(name, '/') != NULL || strncmp(name, "../", 3) == 0)
+	return (strchr(name, '.') != NULL || strchr(name, '/') != NULL || strchr(name, ':') != NULL || strncmp(name, "../", 3) == 0)
 		? path_get(vm, name) : var_get1(vm, name);
 }
 
@@ -1232,8 +1252,16 @@ static void var_set(Avm1 *vm, const char *name, Any value)
 	const char *dot = strrchr(name, '.');
 	const char *slash = strrchr(name, '/');
 	const char *last = dot != NULL && (slash == NULL || dot > slash) ? dot : slash;
+	const char *colon = strrchr(name, ':'); /* the slash syntax's "a variable of": "/_level2/:reply", "a:b" */
+	if (colon != NULL && (last == NULL || colon > last)) {
+		last = colon;
+	}
 	if (last == NULL) {
 		var_set1(vm, name, value);
+		return;
+	}
+	if (last == name && *last == ':') {
+		var_set1(vm, name + 1, value);
 		return;
 	}
 	char parent[256];
@@ -5009,7 +5037,7 @@ static int place_among(Any parent, Any self, int depth)
 		Any other = LIST_AT(siblings, i);
 		Any alive, level, display;
 		if (is_dict(other) && other.u.p != self.u.p && own_member(other.u.p, "@alive", &alive) && alive.tag != ANY_T_UNDEF &&
-			own_member(other.u.p, "@depth", &level) && any_to_num(level) < depth &&
+			own_member(other.u.p, "@depth", &level) && any_to_num(level) < depth && any_to_num(level) < LEVEL_DEPTH &&
 			own_member(other.u.p, DISPLAY, &display)) {
 			index++;
 		}
@@ -5044,6 +5072,8 @@ static Any class_of_symbol(Avm1 *vm, int id)
 /* What stands on a clip's first frame, and in the clips on it, without running a script of them. Flash has it there before the
    init object of attachMovie and before onClipEvent(load): _width can be set and _root.a.b be read in them (@avm1_init_size) */
 static bool placingFirst = false;
+/* the clip whose frame's actions stand before its placements: the clips it places now wait for them */
+static const Avm1Timeline *heldFor = NULL;
 
 static void place_first(Avm1 *vm, Any kid)
 {
@@ -5166,7 +5196,8 @@ static Any make_child(Avm1 *vm, Any parent, const char *name, int depth, const A
 	}
 	if (data != NULL) {
 		place_first(vm, kid);
-		if (placingFirst) {
+		Avm1Timeline *held = timeline_of(parent);
+		if (placingFirst || (held != NULL && held == heldFor)) {
 			Avm1Timeline *mine = timeline_of(kid), *above = timeline_of(parent);
 			if (mine != NULL && above != NULL) {
 				mine->waits = above->kidsWait = true;
@@ -5227,7 +5258,12 @@ static void remove_child(Avm1 *vm, Any clip)
 			Dict_set(clip.u.p, any_str("@maskDisp"), ANY_NULL);
 			dyn_set(kd, "mask", ANY_NULL);
 		}
-		dyn_callv(pd, "removeChild", 1, &kd);
+		if (is_level(clip)) { /* (it stands beside the movie's picture: avm1_load.inc level_clip) */
+			pd = obj_get(kd, "parent");
+		}
+		if (pd.tag == ANY_T_OBJ) {
+			dyn_callv(pd, "removeChild", 1, &kd);
+		}
 	}
 }
 
@@ -6059,6 +6095,21 @@ static void look_ahead(Avm1 *vm, Avm1Timeline *t, int frame, bool playedOn)
 }
 
 
+/* every DoAction of the current frame is written before its PlaceObjects (blockInit -2) */
+static bool actions_first(const Avm1Timeline *t)
+{
+	bool any = false;
+	if (t->blockInit != NULL) {
+		for (int32_t b = t->first[t->current - 1]; b < t->first[t->current]; b++) {
+			if (t->blockInit[b] == -1) {
+				return false;
+			}
+			any = any || t->blockInit[b] == -2;
+		}
+	}
+	return any;
+}
+
 static void run_frame_in(Avm1 *vm, Any clip, Avm1Timeline *t)
 {
 	/* only this frame's own DoActions wait: a child placed here runs its frame 1 as before */
@@ -6067,7 +6118,9 @@ static void run_frame_in(Avm1 *vm, Any clip, Avm1Timeline *t)
 	if (t->code == NULL || t->current < 1 || t->current > t->count) {
 		return;
 	}
-	if (t->kidsWait && !placingFirst) {
+	/* Flash runs a frame's actions and those of the clips it places in the order of their tags (T: @avm1_tag_order) */
+	bool first = !queue && actions_first(t);
+	if (t->kidsWait && !placingFirst && !first) {
 		int asked = t->current;
 		start_kids(vm, clip, t);
 		if (t->current != asked) {
@@ -6128,9 +6181,12 @@ static void run_frame_in(Avm1 *vm, Any clip, Avm1Timeline *t)
 			}
 		}
 	}
+	const Avm1Timeline *heldBefore = heldFor;
+	heldFor = first && !placed ? t : NULL;
 	for (int i = lo; i < end; i++) {
 		const Avm1Place *pl = &t->places[i];
 		if (t->current != target) {
+			heldFor = heldBefore;
 			return;
 		}
 		if (last && pl->depth >= 0 && pl->id != -1 && last[pl->depth] > i + 1) {
@@ -6263,6 +6319,7 @@ static void run_frame_in(Avm1 *vm, Any clip, Avm1Timeline *t)
 			set_kind(vm, kid, "Button");
 		}
 	}
+	heldFor = heldBefore;
 	if (t->hasClipMask) {
 		sync_clip_masks(clip, t);
 	}
@@ -6400,6 +6457,9 @@ static void run_frame_in(Avm1 *vm, Any clip, Avm1Timeline *t)
 		}
 		/* End terminates this DoAction, not the other blocks on its frame. */
 		run_block(vm, clip, t->code[b], t->length[b]);
+	}
+	if (first && t->kidsWait) {
+		start_kids(vm, clip, t);
 	}
 }
 
@@ -6843,7 +6903,7 @@ static Any clip_next_depth(Avm1 *vm, Any clip, int argc, const Any *args)
 		Any child = List_get(kids, (int32_t)i);
 		if (is_dict(child) && Dict_gets(child.u.p, "@alive").tag != ANY_T_UNDEF) {
 			int depth = AS3_INT(any_to_num(Dict_gets(child.u.p, "@depth")));
-			if (depth >= next && depth < INT32_MAX) {
+			if (depth >= next && depth < LEVEL_DEPTH) {
 				next = depth + 1;
 			}
 		}
@@ -7333,6 +7393,7 @@ Any Avm1Movie_new(Avm1 *vm, const Avm1ClipData *clips, int count)
 		return ANY_UNDEF;
 	}
 	Any root = Avm1Clip_new(vm, ANY_UNDEF, "_root");
+	Dict_set(vm->global, any_str("@root"), root);
 	clip_timeline_of(root, rootData);
 	Avm1Clip_gotoAndPlay(vm, root, 1); /* a movie starts playing its frame 1 */
 	return root;

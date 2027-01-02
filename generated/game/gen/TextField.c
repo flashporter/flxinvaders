@@ -69,6 +69,7 @@ static const As3GcRef TextField_gcRefs[] = {
 	{(uint16_t)offsetof(TextField, _filterLocBd), 0},
 	{(uint16_t)offsetof(TextField, _cacheBd), 0},
 	{(uint16_t)offsetof(TextField, _ct), 0},
+	{(uint16_t)offsetof(TextField, nativeProjection), 1},
 	{(uint16_t)offsetof(TextField, _hitBox), 0},
 	{(uint16_t)offsetof(TextField, holder), 0},
 	{(uint16_t)offsetof(TextField, focusRect), 1},
@@ -95,7 +96,7 @@ const As3Class TextField_class = {
 	"TextField", &InteractiveObject_class, (void *(*)(void))TextField_new,
 	.gvt = &TextField_gvt,
 	.gcRefs = TextField_gcRefs,
-	.gcRefCount = 40,
+	.gcRefCount = 41,
 	.qualified = "flash.text::TextField",
 };
 

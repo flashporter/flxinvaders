@@ -120,12 +120,25 @@ static Avm1Loaded *loaded_new(Avm1 *vm, const Avm1Load *load)
 	return l;
 }
 
+/* an absolute address without its scheme and "www.": ADAPTATION: a site answered with and without "www.", and there is no
+   server here to send one to the other (Vector TD asks candystand.com for a file that came from www.candystand.com) */
+static const char *site_of(const char *url)
+{
+	const char *at = strncmp(url, "http://", 7) == 0 ? url + 7 : strncmp(url, "https://", 8) == 0 ? url + 8 : NULL;
+	if (at == NULL) {
+		return url;
+	}
+	return strncmp(at, "www.", 4) == 0 ? at + 4 : at;
+}
+
 /* an address without "./" and without the folder of the game's own address (loadMovie("a.swf") asks for the file beside it) */
 static const char *address_of(const Avm1 *vm, const char *url)
 {
-	const char *slash = vm->url != NULL ? strrchr(vm->url, '/') : NULL;
-	if (slash != NULL && strncmp(url, vm->url, (size_t)(slash + 1 - vm->url)) == 0) {
-		url += slash + 1 - vm->url;
+	const char *own = vm->url != NULL ? site_of(vm->url) : NULL;
+	const char *slash = own != NULL ? strrchr(own, '/') : NULL;
+	url = site_of(url);
+	if (slash != NULL && strncmp(url, own, (size_t)(slash + 1 - own)) == 0) {
+		url += slash + 1 - own;
 	}
 	while (url[0] == '.' && url[1] == '/') {
 		url += 2;
@@ -249,13 +262,76 @@ static void load_later(Avm1 *vm, Any clip, int at, Any loader)
 	Dict_set(LIST_AT(vm->timers, vm->timers->length - 1).u.p, any_str("at"), any_num(0));
 }
 
-/* a clip, its path, or a level: ADAPTATION: there is one level, _level0 */
+/* the levels' pictures beside the movie's, not in it, the lowest first: what hides or moves _level0 leaves them */
+static void stand_levels(As3Dict *top)
+{
+	Any movie = display_of(any_obj(top)), holder = movie.tag == ANY_T_OBJ ? obj_get(movie, "parent") : ANY_UNDEF;
+	As3List *kids = Dict_gets(top, "@childlist").u.p;
+	if (holder.tag != ANY_T_OBJ || kids == NULL) {
+		return;
+	}
+	for (Number last = LEVEL_DEPTH - 1;;) {
+		Any next = ANY_UNDEF;
+		Number best = 0;
+		for (uint32_t i = 0; i < kids->length; i++) {
+			Any kid = List_get(kids, (int32_t)i);
+			Number d = is_level(kid) ? any_to_num(Dict_gets(kid.u.p, "@depth")) : 0;
+			if (d > last && (next.tag == ANY_T_UNDEF || d < best)) {
+				next = kid;
+				best = d;
+			}
+		}
+		if (next.tag == ANY_T_UNDEF) {
+			return;
+		}
+		Any picture = display_of(next);
+		if (picture.tag == ANY_T_OBJ) {
+			dyn_callv(holder, "addChild", 1, &picture);
+		}
+		last = best;
+	}
+}
+
+/* the level N > 0, made at its first load: an empty clip over the movie that is its own _root.
+   ADAPTATION: to its code it is a child of the movie's root, whose _parent is that root (Flash: none) */
+static Any level_clip(Avm1 *vm, int n)
+{
+	char name[24];
+	snprintf(name, sizeof name, "_level%d", n);
+	Any level = Dict_gets(vm->global, name);
+	if (clip_lives(level)) {
+		return level;
+	}
+	Any top = Dict_gets(vm->global, "@root"); /* (the movie's, whichever script asks) */
+	if (!clip_lives(top)) {
+		return ANY_UNDEF;
+	}
+	level = make_child(vm, top, as3_strdup(name), LEVEL_DEPTH + n, NULL, NULL, ANY_UNDEF, ANY_UNDEF);
+	if (is_dict(level)) {
+		Dict_set(level.u.p, any_str("_lockroot"), any_bool(true));
+		lock_root(level.u.p);
+		Dict_set(vm->global, any_str(as3_strdup(name)), level);
+		stand_levels(top.u.p);
+	}
+	return level;
+}
+
+/* a clip, its path, or a level */
 static Any load_target(Avm1 *vm, Any target)
 {
 	if (target.tag == ANY_T_NUM) {
-		target = target.u.n == 0 ? any_str("_level0") : ANY_UNDEF;
+		char name[24];
+		snprintf(name, sizeof name, "_level%d", (int)target.u.n);
+		target = target.u.n >= 0 ? any_str(as3_strdup(name)) : ANY_UNDEF;
 	}
 	if (target.tag == ANY_T_STR && target.u.s != NULL) {
+		if (strncmp(target.u.s, "_level", 6) == 0) {
+			char *end;
+			long n = strtol(target.u.s + 6, &end, 10);
+			if (n > 0 && n < 0x10000 && *end == 0) {
+				return level_clip(vm, (int)n);
+			}
+		}
 		target = target.u.s[0] ? var_get(vm, target.u.s) : ANY_UNDEF;
 	}
 	return clip_lives(target) ? target : ANY_UNDEF;
@@ -289,11 +365,48 @@ static Any clip_unloadMovie(Avm1 *vm, Any thisArg, int argc, const Any *args)
 	return ANY_UNDEF;
 }
 
+/* what loadVariables brought: &name=value pairs, into the clip's variables; then its onData */
+static Any clip_onVars(Avm1 *vm, Any thisArg, int argc, const Any *args)
+{
+	if (!clip_lives(thisArg) || argc < 1 || args[0].tag != ANY_T_STR) {
+		return ANY_UNDEF;
+	}
+	loadvars_decode(vm, thisArg, argc, args);
+	call_handler(vm, thisArg, "onData");
+	return ANY_UNDEF;
+}
+
+/* loadVariables / loadVariablesNum: a file that came with the game (port/files) is read into the clip ("" for the target:
+   the clip whose script runs), some frames later as Flash does; nothing for one that did not come */
+static void load_variables(Avm1 *vm, Any url, Any target)
+{
+	Any clip;
+	if (target.tag == ANY_T_STR && (target.u.s == NULL || !target.u.s[0])) {
+		clip = any_obj(vm->scope);
+		if (!clip_lives(clip)) {
+			clip = var_get(vm, "this");
+		}
+		if (!clip_lives(clip)) {
+			clip = var_get(vm, "_root");
+		}
+	} else {
+		clip = load_target(vm, target);
+	}
+	Any name = any_str(any_to_str(url)), text = flash_call("gameText", 1, &name);
+	if (!clip_lives(clip) || text.tag != ANY_T_STR || text.u.s == NULL) {
+		return;
+	}
+	Dict_set(clip.u.p, any_str("@vars"), make_native("@vars", clip_onVars));
+	Any later[] = {clip, any_str("@vars"), any_num(100), text};
+	timer_add(vm, 4, later, true);
+}
+
 /* GetURL2: 0x80 loadVariables, 0x40 the target is a clip, else a window or a level */
 void Avm1_getURL2(Avm1 *vm, Any url, Any target, int flags)
 {
 	const char *u = any_to_str(url);
 	if ((flags & 0x80) != 0) {
+		load_variables(vm, url, target);
 		return;
 	}
 	const char *t = target.tag == ANY_T_STR ? target.u.s : NULL;

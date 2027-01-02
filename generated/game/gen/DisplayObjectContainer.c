@@ -69,6 +69,7 @@ static const As3GcRef DisplayObjectContainer_gcRefs[] = {
 	{(uint16_t)offsetof(DisplayObjectContainer, _filterLocBd), 0},
 	{(uint16_t)offsetof(DisplayObjectContainer, _cacheBd), 0},
 	{(uint16_t)offsetof(DisplayObjectContainer, _ct), 0},
+	{(uint16_t)offsetof(DisplayObjectContainer, nativeProjection), 1},
 	{(uint16_t)offsetof(DisplayObjectContainer, _hitBox), 0},
 	{(uint16_t)offsetof(DisplayObjectContainer, holder), 0},
 	{(uint16_t)offsetof(DisplayObjectContainer, focusRect), 1},
@@ -82,7 +83,7 @@ const As3Class DisplayObjectContainer_class = {
 	"DisplayObjectContainer", &InteractiveObject_class, (void *(*)(void))DisplayObjectContainer_new,
 	.gvt = &DisplayObjectContainer_gvt,
 	.gcRefs = DisplayObjectContainer_gcRefs,
-	.gcRefCount = 27,
+	.gcRefCount = 28,
 	.qualified = "flash.display::DisplayObjectContainer",
 };
 
@@ -418,11 +419,20 @@ DisplayObject *DisplayObjectContainer_addChild(DisplayObjectContainer *self, Dis
 	if ((child != NULL) && (AS3_NN(DisplayObject *, child)->_parent == self)) {
 		at--;
 	}
-	return DisplayObjectContainer_addChildAt((DisplayObjectContainer *)self, child, at);
+	return DisplayObjectContainer_nativePut((DisplayObjectContainer *)self, child, at);
 	return NULL;
 }
 
 DisplayObject *DisplayObjectContainer_addChildAt(DisplayObjectContainer *self, DisplayObject *child, int32_t index_)
+{
+	AS3_SELF(self);
+	return DisplayObjectContainer_nativePut((DisplayObjectContainer *)self, child, index_);
+	return NULL;
+}
+
+/* Flash Player: addChild, removeChild, swapChildren, setChildIndex and removeChildren are native and call no */
+/* override of the class (a Flex SystemManager shifts the index in its own removeChildAt: T_ChildCallsNative) */
+DisplayObject *DisplayObjectContainer_nativePut(DisplayObjectContainer *self, DisplayObject *child, int32_t index_)
 {
 	DisplayObjectContainer *p = NULL;
 	AS3_SELF(self);
@@ -452,7 +462,7 @@ DisplayObject *DisplayObjectContainer_addChildAt(DisplayObjectContainer *self, D
 		as3_throw(any_obj(RangeError_new("Error #2006: The supplied index is out of bounds.", 2006)));
 	}
 	if (AS3_NN(DisplayObject *, child)->_parent != NULL) {
-		DisplayObjectContainer_removeChild((DisplayObjectContainer *)(AS3_NN(DisplayObject *, child)->_parent), child);
+		DisplayObjectContainer_nativeTake((DisplayObjectContainer *)(AS3_NN(DisplayObject *, child)->_parent), List_indexOf(AS3_NN(As3List *, AS3_NN(DisplayObjectContainer *, AS3_NN(DisplayObject *, child)->_parent)->_children), any_obj(child)));
 	}
 	List_spliceDrop(AS3_NN(As3List *, self->_children), index_, 0, LIST(any_obj(child)));
 	DisplayObjectContainer_childListChanged((DisplayObjectContainer *)self);
@@ -496,11 +506,18 @@ DisplayObject *DisplayObjectContainer_removeChild(DisplayObjectContainer *self, 
 	if (i < 0) {
 		as3_throw(any_obj(ArgumentError_new("Error #2025: The supplied DisplayObject must be a child of the caller.", 2025)));
 	}
-	return DisplayObjectContainer_removeChildAt((DisplayObjectContainer *)self, i);
+	return DisplayObjectContainer_nativeTake((DisplayObjectContainer *)self, i);
 	return NULL;
 }
 
 DisplayObject *DisplayObjectContainer_removeChildAt(DisplayObjectContainer *self, int32_t index_)
+{
+	AS3_SELF(self);
+	return DisplayObjectContainer_nativeTake((DisplayObjectContainer *)self, index_);
+	return NULL;
+}
+
+DisplayObject *DisplayObjectContainer_nativeTake(DisplayObjectContainer *self, int32_t index_)
 {
 	DisplayObject *child = NULL;
 	AS3_SELF(self);
@@ -551,7 +568,7 @@ void DisplayObjectContainer_removeChildren(DisplayObjectContainer *self, int32_t
 	for (i = (int32_t)(uint32_t)(((int64_t)(List_length(AS3_NN(As3List *, gone))) - 1)); i >= 0; i--) {
 		child = AS3_ITEM_TO(DisplayObject *, List_get(gone, i), List_getObj(gone, i), &DisplayObject_class);
 		if (AS3_NN(DisplayObject *, child)->_parent == self) {
-			DisplayObjectContainer_removeChild((DisplayObjectContainer *)self, child);
+			DisplayObjectContainer_nativeTake((DisplayObjectContainer *)self, List_indexOf(AS3_NN(As3List *, self->_children), any_obj(child)));
 		}
 	}
 }
@@ -581,6 +598,13 @@ DisplayObject *DisplayObjectContainer_getChildByName(DisplayObjectContainer *sel
 
 int32_t DisplayObjectContainer_getChildIndex(DisplayObjectContainer *self, DisplayObject *child)
 {
+	AS3_SELF(self);
+	return DisplayObjectContainer_nativeIndex((DisplayObjectContainer *)self, child);
+	return 0;
+}
+
+int32_t DisplayObjectContainer_nativeIndex(DisplayObjectContainer *self, DisplayObject *child)
+{
 	int32_t i = 0;
 	AS3_SELF(self);
 	i = List_indexOf(AS3_NN(As3List *, self->_children), any_obj(child));
@@ -602,12 +626,18 @@ void DisplayObjectContainer_setChildIndex(DisplayObjectContainer *self, DisplayO
 	if ((index_ < 0) || ((int64_t)index_ >= (int64_t)(List_length(AS3_NN(As3List *, self->_children))))) {
 		as3_throw(any_obj(RangeError_new("Error #2006: The supplied index is out of bounds.", 2006)));
 	}
-	i = DisplayObjectContainer_getChildIndex((DisplayObjectContainer *)self, child);
+	i = DisplayObjectContainer_nativeIndex((DisplayObjectContainer *)self, child);
 	List_spliceDrop(AS3_NN(As3List *, self->_children), i, 1, NULL);
 	List_spliceDrop(AS3_NN(As3List *, self->_children), index_, 0, LIST(any_obj(child)));
 }
 
 void DisplayObjectContainer_swapChildrenAt(DisplayObjectContainer *self, int32_t index1, int32_t index2)
+{
+	AS3_SELF(self);
+	DisplayObjectContainer_nativeSwap((DisplayObjectContainer *)self, index1, index2);
+}
+
+void DisplayObjectContainer_nativeSwap(DisplayObjectContainer *self, int32_t index1, int32_t index2)
 {
 	DisplayObject *t = NULL;
 	AS3_SELF(self);
@@ -623,7 +653,7 @@ void DisplayObjectContainer_swapChildren(DisplayObjectContainer *self, DisplayOb
 {
 	int32_t _t1;
 	AS3_SELF(self);
-	_t1 = DisplayObjectContainer_getChildIndex((DisplayObjectContainer *)self, child1), DisplayObjectContainer_swapChildrenAt((DisplayObjectContainer *)self, _t1, DisplayObjectContainer_getChildIndex((DisplayObjectContainer *)self, child2));
+	_t1 = DisplayObjectContainer_nativeIndex((DisplayObjectContainer *)self, child1), DisplayObjectContainer_nativeSwap((DisplayObjectContainer *)self, _t1, DisplayObjectContainer_nativeIndex((DisplayObjectContainer *)self, child2));
 }
 
 bool DisplayObjectContainer_contains(DisplayObjectContainer *self, DisplayObject *child)

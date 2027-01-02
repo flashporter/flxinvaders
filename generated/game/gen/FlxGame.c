@@ -84,6 +84,7 @@ static const As3GcRef FlxGame_gcRefs[] = {
 	{(uint16_t)offsetof(FlxGame, _filterLocBd), 0},
 	{(uint16_t)offsetof(FlxGame, _cacheBd), 0},
 	{(uint16_t)offsetof(FlxGame, _ct), 0},
+	{(uint16_t)offsetof(FlxGame, nativeProjection), 1},
 	{(uint16_t)offsetof(FlxGame, _hitBox), 0},
 	{(uint16_t)offsetof(FlxGame, holder), 0},
 	{(uint16_t)offsetof(FlxGame, focusRect), 1},
@@ -112,7 +113,7 @@ const As3Class FlxGame_class = {
 	"FlxGame", &Sprite_class, NULL,
 	.gvt = &FlxGame_gvt,
 	.gcRefs = FlxGame_gcRefs,
-	.gcRefCount = 42,
+	.gcRefCount = 43,
 	.qualified = "org.flixel::FlxGame",
 };
 

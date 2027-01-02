@@ -65,6 +65,7 @@ static const As3GcRef Perf_gcRefs[] = {
 	{(uint16_t)offsetof(Perf, _filterLocBd), 0},
 	{(uint16_t)offsetof(Perf, _cacheBd), 0},
 	{(uint16_t)offsetof(Perf, _ct), 0},
+	{(uint16_t)offsetof(Perf, nativeProjection), 1},
 	{(uint16_t)offsetof(Perf, _hitBox), 0},
 	{(uint16_t)offsetof(Perf, holder), 0},
 	{(uint16_t)offsetof(Perf, focusRect), 1},
@@ -97,7 +98,7 @@ const As3Class Perf_class = {
 	"Perf", &FlxWindow_class, NULL,
 	.gvt = &Perf_gvt,
 	.gcRefs = Perf_gcRefs,
-	.gcRefCount = 46,
+	.gcRefCount = 47,
 	.qualified = "org.flixel.system.debug::Perf",
 };
 

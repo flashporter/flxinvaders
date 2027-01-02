@@ -36,9 +36,11 @@ uint32_t Gpu3ds_uploadedBytes; /* texture bytes uploaded this frame (speed log) 
 #include "../common/memprobe.h"
 #include "../common/frame_trace.h"
 #include "../common/tilejobs.h"
+#include "../common/premul.h"
 #include "../../flash/filters.h"
 #include "../common/vramroom.h"
 #include "../common/vrampromise.h"
+#include "colour_level.h"
 
 /* newlib's fminf and fmaxf ask fpclassify for both numbers (function calls, ~3% of a frame of many quads in Azahar);
    no number here is NaN */
@@ -908,18 +910,7 @@ static bool tex_init(C3D_Tex *tex, int w, int h)
 static inline uint32_t tex_px(uint32_t p, bool transparent)
 {
 	uint32_t a = transparent ? p >> 24 : 255;
-	uint32_t rr = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255;
-	if (a == 0) {
-		return 0;
-	}
-	if (a != 255) {
-		/* (v*a + 127) / 255 without a divide (ARM11 has none); exact for all 8-bit v, a */
-		uint32_t t;
-		t = rr * a + 127, rr = (t + (t >> 8) + 1) >> 8;
-		t = g * a + 127, g = (t + (t >> 8) + 1) >> 8;
-		t = b * a + 127, b = (t + (t >> 8) + 1) >> 8;
-	}
-	return rr << 24 | g << 16 | b << 8 | a;
+	return a == 255 ? p << 8 | 255 : a == 0 ? 0 : premul_texel(p);
 }
 
 /* tex_px of a pixel that has its alpha (an opaque bitmap's: 0xFF set); most are opaque or empty */
@@ -2832,17 +2823,39 @@ u64 Gpu3ds_restartWaitTicks; /* time in restart_queue: the CPU waiting for the G
 
 /* citro2d's vertex and index buffers: the start of them in its context (prebuilt library, no header). Used only when
    buffers_known() found the sizes given to C2D_Init in their places; else every quad goes through C2D_DrawImage. */
+#ifndef C2D_BUFFERS_AT /* (tools/tests/gpu_pictures/player.h: another place where a pointer has 64 bits) */
+#define C2D_BUFFERS_AT 0x500
+#endif
 typedef struct C2dBuffers {
-	u8 before[0x500];
+	DVLB_s *shader;
+	shaderProgram_s program;
+	u8 before[C2D_BUFFERS_AT - sizeof(DVLB_s *) - sizeof(shaderProgram_s)];
 	float *vtx; /* 8 floats a vertex: x y z, u v, 0 tintBlend, colour; 4 vertices a quad: left top, right top, left bottom, right bottom */
 	u16 *idx;
-	u32 vtxSize, vtxPos, idxSize, idxPos;
+	size_t vtxSize, vtxPos, idxSize, idxPos;
 } C2dBuffers;
 extern C2dBuffers __C2Di_Context;
 static bool buffers_known(void)
 {
 	return __C2Di_Context.vtxSize == GPU3DS_MAX_OBJECTS * 4 && __C2Di_Context.idxSize == GPU3DS_MAX_OBJECTS * 6 &&
 		__C2Di_Context.vtxPos <= __C2Di_Context.vtxSize && __C2Di_Context.idxPos <= __C2Di_Context.idxSize;
+}
+
+/* citro2d's 1/255 (colour_level.h). Once, after C2D_Init: the program's constants are sent again at every change of program.
+   A citro2d with another program keeps its number */
+static void colours_whole(void)
+{
+	const C2dBuffers *c = &__C2Di_Context;
+	bool found = false;
+	if (buffers_known() && c->shader != NULL && c->program.vertexShader != NULL && c->program.vertexShader->dvle == &c->shader->DVLE[0]) {
+		shaderInstance_s *vsh = c->program.vertexShader;
+		for (int i = 0; i < vsh->numFloat24Uniforms && !found; i++) {
+			found = ColourLevel_raise(vsh->float24Uniforms[i].data);
+		}
+	}
+	if (!found) {
+		Port_note("GPU: citro2d scales its colours in another way: white may be 254");
+	}
 }
 
 /* START DRAWING INTO A TARGET. The whole frame is one command list: C2D_SceneBegin puts the change of the frame
@@ -3268,6 +3281,7 @@ bool Gpu3ds_init(void)
 	Gpu_surfaceRoom = surface_room;
 	Gpu_readSurface = read_surface;
 	Gpu_playNow = play_early;
+	colours_whole();
 	if (readKept == NULL) {
 		readKept = linearAlloc(READ_KEPT);
 	}

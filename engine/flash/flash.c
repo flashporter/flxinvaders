@@ -909,7 +909,9 @@ uint32_t *BitmapData_pixelsNow(const BitmapData *cbd)
 		px = as3_alloc_atomic_young(bytes);
 	}
 	if (bd->etc != NULL) {
-		BitmapData_etcRead(bd, px);
+		if (BitmapData_etcRead != NULL) {
+			BitmapData_etcRead(bd, px);
+		}
 		bd->etc = NULL;
 		as3_store_ptr(&bd->pixels, px);
 		pack_note(bd);
@@ -1001,6 +1003,17 @@ void BitmapData_fromEmbed(BitmapData *self, const char *embedName)
 	self->viewPacked = false;
 	self->packed = NULL;
 	self->pack.old = NULL;
+	if (src->etc != NULL) {
+		self->pixels = NULL;
+		self->etcAlpha = src->etcAlpha;
+		self->etcLevels = src->etcLevels;
+		as3_store_ptr(&self->etc, src->etc);
+		self->gen++;
+		self->solid = false;
+		self->embedName = src->embedName;
+		self->embedGen = self->gen;
+		return;
+	}
 	if (src->packed != NULL) {
 		/* a palette image (tools/port.py), loaded packed: it stays so */
 		self->pixels = NULL;
@@ -1028,6 +1041,17 @@ BitmapData *BitmapData_clone(const BitmapData *self)
 	if (BITMAP_ONE_COLOUR(self) && !self->ctPending) { /* never used: the copy is only its colour as well */
 		BitmapData *copy = BitmapData_new(self->width, self->height, self->transparent, self->lazyColor);
 		Gpu_solidClone(self, copy);
+		return copy;
+	}
+	if (self->etc != NULL) {
+		BitmapData *copy = BitmapData_new(self->width, self->height, self->transparent, 0);
+		copy->pixels = NULL;
+		copy->solid = false;
+		copy->etcAlpha = self->etcAlpha;
+		copy->etcLevels = self->etcLevels;
+		as3_store_ptr(&copy->etc, self->etc);
+		copy->embedName = self->embedName;
+		copy->embedGen = copy->gen;
 		return copy;
 	}
 	BitmapData *unseen = recipe_clone(self);
@@ -2822,6 +2846,7 @@ typedef struct EmbedImage {
 	size_t packedBytes;
 	uint32_t live; /* its place + 1 in embedLive, 0 = none */
 	bool missing, sized, palette, opaque;
+	uint8_t etcState; /* 0 unchecked, 1 no .etc1 sidecar, 2 .etc1 sidecar present */
 	uint8_t soon; /* SOON_ASKED, SOON_READY (Embed_soon), or 0 */
 	uint8_t reading; /* its file is being read, into `pixels` perhaps: they stay (embed_cache_drop) */
 	bool likely;
@@ -3486,6 +3511,62 @@ static BitmapData *embed_packed(const char *embedName, EmbedImage *e)
 	return bd;
 }
 
+/* Pre-encoded PICA200 ETC1/ETC1A4 mip-chain sidecar (<name>.etc1, tools/etc1_pack.py):
+ * 16-byte header ("ET1\x01", u16 w, u16 h, u8 levels, u8 alpha, u16 0, u32 dataBytes) + blocks.
+ * Goes straight to GPU_ETC1 / GPU_ETC1A4 VRAM (4x smaller than RGB565, 0 CPU decode); CPU pixel
+ * reads still work transparently via BitmapData_pixelsNow -> BitmapData_etcRead. */
+static BitmapData *embed_etc1(const char *embedName, EmbedImage *e)
+{
+	if (BitmapData_etcRead == NULL || e->etcState == 1u) {
+		return NULL;
+	}
+	char path[512];
+	as3_embed_path(path, sizeof path, embedName, ".etc1");
+	FILE *f = fopen(path, "rb");
+	if (f == NULL) {
+		e->etcState = 1u;
+		return NULL;
+	}
+	uint8_t hdr[16];
+	if (fread(hdr, 1, 16, f) != 16 || hdr[0] != 'E' || hdr[1] != 'T' || hdr[2] != '1' || hdr[3] != 1) {
+		fclose(f);
+		e->etcState = 1u;
+		return NULL;
+	}
+	uint32_t w = (uint32_t)hdr[4] | ((uint32_t)hdr[5] << 8);
+	uint32_t h = (uint32_t)hdr[6] | ((uint32_t)hdr[7] << 8);
+	uint8_t levels = hdr[8];
+	uint8_t alpha = hdr[9];
+	uint32_t dataBytes = (uint32_t)hdr[12] | ((uint32_t)hdr[13] << 8) | ((uint32_t)hdr[14] << 16) | ((uint32_t)hdr[15] << 24);
+	if (w < 8 || h < 8 || w > 1024 || h > 1024 || (w & (w - 1)) != 0 || (h & (h - 1)) != 0 ||
+		levels < 1 || levels > 11 || dataBytes < 32 || dataBytes > 4u * 1024u * 1024u) {
+		fclose(f);
+		e->etcState = 1u;
+		return NULL;
+	}
+	uint8_t *blocks = as3_alloc_atomic(dataBytes);
+	if (blocks == NULL || fread(blocks, 1, dataBytes, f) != dataBytes) {
+		fclose(f);
+		return NULL;
+	}
+	fclose(f);
+	e->etcState = 2u;
+	e->width = w;
+	e->height = h;
+	e->opaque = (alpha == 0);
+	e->sized = true;
+	BitmapData *bd = BitmapData_new((int32_t)w, (int32_t)h, alpha != 0, 0);
+	bd->pixels = NULL;
+	bd->solid = false;
+	bd->etcAlpha = (alpha != 0);
+	bd->etcLevels = levels;
+	as3_store_ptr(&bd->etc, blocks);
+	bd->embedName = e->name;
+	bd->embedGen = bd->gen;
+	soon_shown(e);
+	return bd;
+}
+
 BitmapData *Embed_bitmapData(const char *embedName)
 {
 	Foresee_picture(embedName);
@@ -3503,6 +3584,10 @@ BitmapData *Embed_bitmapData(const char *embedName)
 	EmbedImage *e = embed_entry(embedName);
 	if (e == NULL || e->missing) {
 		return BitmapData_new(1, 1, true, 0xFFFF00FFu);
+	}
+	BitmapData *etc = embed_etc1(embedName, e);
+	if (etc != NULL) {
+		return etc;
 	}
 	BitmapData *packed = embed_packed(embedName, e);
 	if (packed != NULL) {
@@ -5775,6 +5860,22 @@ void BitmapData_draw(BitmapData *self, const BitmapData *source, const Matrix *m
 		source != Stereo_left && source != Stereo_right && self != Stereo_left && self != Stereo_right) {
 		if (matrix == NULL || (matrix->a == 1 && matrix->b == 0 && matrix->c == 0 && matrix->d == 1 &&
 			matrix->tx == 0 && matrix->ty == 0)) {
+			if (source->etc != NULL) {
+				settle_drop(self);
+				BITMAP_WRITTEN(self);
+				self->recGen++;
+				self->pixels = NULL;
+				self->packed = NULL;
+				self->viewPixels = NULL;
+				self->viewOf = NULL;
+				self->viewPacked = false;
+				self->solid = false;
+				self->copyFrom = 0;
+				self->etcAlpha = source->etcAlpha;
+				self->etcLevels = source->etcLevels;
+				as3_store_ptr(&self->etc, source->etc);
+				return;
+			}
 			if (BitmapData_lazyPixels && self->pixels != NULL && !self->pixelsShared && self->gpuReadFrame == 0 &&
 				(size_t)self->width * (size_t)self->height >= 16384u &&
 				(source->pixels != NULL || source->packed != NULL || source->viewPixels != NULL)) {

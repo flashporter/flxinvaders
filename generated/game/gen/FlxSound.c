@@ -1,13 +1,6 @@
 /* org/flixel/FlxSound.as (translated by as2c: do not edit, fix the tool) */
 #include "../game.h"
 
-static As3DynSite _dx1; /* a dynamic access's site */
-static As3DynSite _dx2; /* a dynamic access's site */
-static As3DynSite _dx3; /* a dynamic access's site */
-static As3DynSite _dx4; /* a dynamic access's site */
-static As3DynSite _dx5; /* a dynamic access's site */
-static As3DynSite _dx6; /* a dynamic access's site */
-
 static const GameVT FlxSound_gvt = {
 	.FlxBasic_destroy = (void *)FlxSound_destroy,
 	.FlxBasic_preUpdate = (void *)FlxBasic_preUpdate,
@@ -503,11 +496,11 @@ void FlxSound_gotID3(FlxSound *self, Event *event)
 {
 	AS3_SELF(self);
 	FlxG_log(any_str("got ID3 info!"));
-	if (dyn_length_num(&_dx2, NULL, dyn_get_site(&_dx1, NULL, AS3_NN(Sound *, self->_sound)->id3, "songName")) > 0) {
-		AS3_STORE_FIELD(const char *, self, self->name, any_coerce_str(dyn_get_site(&_dx3, NULL, AS3_NN(Sound *, self->_sound)->id3, "songName")));
+	if (as3_strlen(AS3_NN(const char *, AS3_NN(ID3Info *, AS3_NN(Sound *, self->_sound)->id3)->songName)) > 0) {
+		AS3_STORE_FIELD(const char *, self, self->name, AS3_NN(ID3Info *, AS3_NN(Sound *, self->_sound)->id3)->songName);
 	}
-	if (dyn_length_num(&_dx5, NULL, dyn_get_site(&_dx4, NULL, AS3_NN(Sound *, self->_sound)->id3, "artist")) > 0) {
-		AS3_STORE_FIELD(const char *, self, self->artist, any_coerce_str(dyn_get_site(&_dx6, NULL, AS3_NN(Sound *, self->_sound)->id3, "artist")));
+	if (as3_strlen(AS3_NN(const char *, AS3_NN(ID3Info *, AS3_NN(Sound *, self->_sound)->id3)->artist)) > 0) {
+		AS3_STORE_FIELD(const char *, self, self->artist, AS3_NN(ID3Info *, AS3_NN(Sound *, self->_sound)->id3)->artist);
 	}
 	V_EventDispatcher_removeEventListener(self->_sound, Event_ID3, any_fn(self, (void *)FlxSound_gotID3), false);
 }

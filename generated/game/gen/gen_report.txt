@@ -1,8 +1,9 @@
 as2c report
-classes written: 203
+classes written: 211
 parse errors: 0
 
-classes not linked (nothing the document classes reach names them; the Flash compiler leaves them out): 227
+classes not linked (nothing the document classes reach names them; the Flash compiler leaves them out): 238
+  AVM1Movie
   Accessibility
   AccessibilityProperties
   AsyncErrorEvent
@@ -23,7 +24,6 @@ classes not linked (nothing the document classes reach names them; the Flash com
   Collator
   CollatorMode
   ContentElement
-  Context3DBufferUsage
   Context3DClearMask
   Context3DFillMode
   Context3DRenderMode
@@ -68,9 +68,13 @@ classes not linked (nothing the document classes reach names them; the Flash com
   FontWeight
   FullScreenEvent
   GameInput
+  GameInputControl
+  GameInputEvent
+  GestureEvent
   GraphicElement
   GroupElement
   HTTPStatusEvent
+  IExternalizable
   ISearchableText
   ISimpleTextSelection
   ImageDecodingPolicy
@@ -107,12 +111,15 @@ classes not linked (nothing the document classes reach names them; the Flash com
   NativeProcessStartupInfo
   NetConnection
   NetStream
+  NetStreamPlayOptions
+  NetStreamPlayTransitions
   NewObjectSample
   NumberFormatter
   NumberParseResult
   ObjectEncoding
   PixelSnapping
   PngDecoder
+  PressAndTapGestureEvent
   PrintJob
   PrintJobOptions
   PrintJobOrientation
@@ -128,6 +135,7 @@ classes not linked (nothing the document classes reach names them; the Flash com
   SecurityError
   SecurityErrorEvent
   SecurityPanel
+  ShaderEvent
   ShaderFilter
   ShaderJob
   ShaderPrecision
@@ -190,6 +198,7 @@ classes not linked (nothing the document classes reach names them; the Flash com
   pkgfn_decodeURIComponent
   pkgfn_encodeURIComponent
   pkgfn_enterDebugger
+  pkgfn_escapeMultiByte
   pkgfn_fscommand
   pkgfn_getClassByAlias
   pkgfn_getGetterInvocationCount
@@ -203,6 +212,7 @@ classes not linked (nothing the document classes reach names them; the Flash com
   pkgfn_getSetterInvocationCount
   pkgfn_getSize
   pkgfn_isGetterSetter
+  pkgfn_isXMLName
   pkgfn_lf32
   pkgfn_lf64
   pkgfn_li16
@@ -228,6 +238,7 @@ classes not linked (nothing the document classes reach names them; the Flash com
   pkgfn_sxi1
   pkgfn_sxi16
   pkgfn_sxi8
+  pkgfn_unescapeMultiByte
   pkgfn_valueAt
   pkgvar__lists
 
@@ -247,8 +258,8 @@ untranslated places (AS2C_TODO): 0
 
 engine functions that are called but not declared in the engine headers: 0
 
-member names used on untyped values (dyn_get/dyn_set/dyn_call): 180
-  A ALPHANUMERIC_FULL ALPHANUMERIC_HALF ALT ANY B BACKSLASH BACKSPACE CAPSLOCK CHINESE COMMA CONTROL D DELETE DOWN EIGHT END ENTER ESCAPE F FIVE FOUR HOME INSERT JAPANESE_HIRAGANA JAPANESE_KATAKANA_FULL JAPANESE_KATAKANA_HALF KOREAN L LBRACKET LEFT MINUS NINE NUMPADEIGHT NUMPADFIVE NUMPADFOUR NUMPADMINUS NUMPADNINE NUMPADONE NUMPADPERIOD NUMPADPLUS NUMPADSEVEN NUMPADSIX NUMPADSLASH NUMPADTHREE NUMPADTWO NUMPADZERO ONE PAGEDOWN PAGEUP PERIOD PLUS QUOTE R RBRACKET RIGHT SEMICOLON SEVEN SHIFT SIX SLASH SPACE T TAB THREE TWO UNKNOWN UP UTC X Z ZERO a activate add align alpha apply artist auto b bitmapData bold bubbles button c cancel cancelable clamp clear close code color connect constructor copy current cut d display end enterFrame erase error eventPhase face filter font fontFamily fontSize fontStyle fontWeight height id3 indent index init inner input interpolationMethod invert italic keep kerning keyDown last leading left length less letterSpacing log m marginLeft marginRight mouseDown mouseMove mouseUp mute name nearest object one open picture pointer progress push removed render repeat resize right round save screen scroll size solid songName sound split spreadMethod subtract target text textAlign textDecoration textIndent type underline unload value volume w watch width x y z
+member names used on untyped values (dyn_get/dyn_set/dyn_call): 178
+  A ALPHANUMERIC_FULL ALPHANUMERIC_HALF ALT ANY B BACKSLASH BACKSPACE CAPSLOCK CHINESE COMMA CONTROL D DELETE DOWN EIGHT END ENTER ESCAPE F FIVE FOUR HOME INSERT JAPANESE_HIRAGANA JAPANESE_KATAKANA_FULL JAPANESE_KATAKANA_HALF KOREAN L LBRACKET LEFT MINUS NINE NUMPADEIGHT NUMPADFIVE NUMPADFOUR NUMPADMINUS NUMPADNINE NUMPADONE NUMPADPERIOD NUMPADPLUS NUMPADSEVEN NUMPADSIX NUMPADSLASH NUMPADTHREE NUMPADTWO NUMPADZERO ONE PAGEDOWN PAGEUP PERIOD PLUS QUOTE R RBRACKET RIGHT SEMICOLON SEVEN SHIFT SIX SLASH SPACE T TAB THREE TWO UNKNOWN UP UTC X Z ZERO a activate add align alpha apply auto b bitmapData bold bubbles button c cancel cancelable clamp clear close code color connect constructor copy current cut d display end enterFrame erase error eventPhase face filter font fontFamily fontSize fontStyle fontWeight height id3 indent index init inner input interpolationMethod invert italic keep kerning keyDown last leading left length less letterSpacing log m marginLeft marginRight mouseDown mouseMove mouseUp mute name nearest object one open picture pointer progress push removed render repeat resize right round save screen scroll size solid sound split spreadMethod subtract target text textAlign textDecoration textIndent type underline unload value volume w watch width x y z
 
 faults on the 3DS (faults.py): 0 will be wrong or slow, 11 to look at
   SPEED

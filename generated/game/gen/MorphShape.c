@@ -61,6 +61,7 @@ static const As3GcRef MorphShape_gcRefs[] = {
 	{(uint16_t)offsetof(MorphShape, _filterLocBd), 0},
 	{(uint16_t)offsetof(MorphShape, _cacheBd), 0},
 	{(uint16_t)offsetof(MorphShape, _ct), 0},
+	{(uint16_t)offsetof(MorphShape, nativeProjection), 1},
 	{(uint16_t)offsetof(MorphShape, _hitBox), 0},
 	{(uint16_t)offsetof(MorphShape, holder), 0},
 	{(uint16_t)offsetof(MorphShape, _graphics), 0},
@@ -70,7 +71,7 @@ const As3Class MorphShape_class = {
 	"MorphShape", &SwfShape_class, NULL,
 	.gvt = &MorphShape_gvt,
 	.gcRefs = MorphShape_gcRefs,
-	.gcRefCount = 23,
+	.gcRefCount = 24,
 	.qualified = "flash.display::MorphShape",
 };
 

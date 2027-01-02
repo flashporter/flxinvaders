@@ -430,6 +430,7 @@ void BitmapData_settleNow(struct BitmapData *bd);
 extern bool BitmapData_lazyPixels;
 uint32_t *BitmapData_pixelsNow(const struct BitmapData *bd);
 extern void (*BitmapData_etcRead)(const struct BitmapData *bd, uint32_t *px); /* flash/stage3d_render.c: bd->etc's first level */
+void Stage3DRender_etc1Read(const struct BitmapData *bd, uint32_t *px);
 #define BITMAP_PIXELS(bd) do { if ((bd) != NULL && (bd)->pixels == NULL) BitmapData_pixelsNow((const struct BitmapData *)(bd)); BITMAP_USED(bd); BITMAP_CHECK(bd, "PIXELS"); } while (0)
 /* VIEWS (copy on write): a copyPixels of a whole lazy bitmap from a part of another one (Flixel's calcFrame:
    a sprite's frame from its sheet into _framePixels) copies nothing. The bitmap keeps pixels == NULL and
@@ -601,8 +602,8 @@ extern bool BitmapData_packing; /* on in translated games (platform/flash); FLAS
 /* the image cache's limit in bytes (flash.c, small decoded images kept between Embed_bitmapData calls): the
    platform makes it smaller when the console gave the program little memory */
 extern size_t Embed_cacheBytes;
-/* no pixels and nothing to make them from but its colour (lazyColor): not a view, not packed */
-#define BITMAP_ONE_COLOUR(bd) ((bd)->pixels == NULL && (bd)->viewPixels == NULL && (bd)->packed == NULL && !(bd)->away)
+/* no pixels and nothing to make them from but its colour (lazyColor): not a view, not packed, not ETC1 */
+#define BITMAP_ONE_COLOUR(bd) ((bd)->pixels == NULL && (bd)->viewPixels == NULL && (bd)->packed == NULL && !(bd)->away && (bd)->etc == NULL)
 extern void (*BitmapData_viewHook)(const struct BitmapData *bd); /* diagnosis: a view's pixels are made (PC FLASH_VIEW_TRACE) */
 #define BITMAP_OWN(bd) do { if ((bd)->pixelsShared) BitmapData_unshare(bd); BITMAP_CHECK(bd, "OWN"); } while (0)
 /* A bitmap a command recorded in this frame draws from, written by the CPU before the frame is played: the

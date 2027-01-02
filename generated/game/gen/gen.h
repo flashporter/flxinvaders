@@ -17,6 +17,7 @@ typedef struct Camera Camera;
 typedef struct ColorMatrixFilter ColorMatrixFilter;
 typedef struct Context3D Context3D;
 typedef struct Context3DBlendFactor Context3DBlendFactor;
+typedef struct Context3DBufferUsage Context3DBufferUsage;
 typedef struct Context3DCompareMode Context3DCompareMode;
 typedef struct Context3DMipFilter Context3DMipFilter;
 typedef struct Context3DProfile Context3DProfile;
@@ -91,6 +92,7 @@ typedef struct GraphicsTrianglePath GraphicsTrianglePath;
 typedef struct GridFitType GridFitType;
 typedef struct HitBox HitBox;
 typedef struct HtmlRead HtmlRead;
+typedef struct ID3Info ID3Info;
 typedef struct IEventDispatcher IEventDispatcher;
 typedef struct IGraphicsData IGraphicsData;
 typedef struct IGraphicsFill IGraphicsFill;
@@ -205,6 +207,12 @@ typedef struct Watch Watch;
 typedef struct WatchEntry WatchEntry;
 typedef struct flash_ui_Keyboard flash_ui_Keyboard;
 typedef struct flash_ui_Mouse flash_ui_Mouse;
+typedef struct pkgfn_as3value_getTimer pkgfn_as3value_getTimer;
+typedef struct pkgfn_as3value_isFinite pkgfn_as3value_isFinite;
+typedef struct pkgfn_as3value_isNaN pkgfn_as3value_isNaN;
+typedef struct pkgfn_as3value_parseFloat pkgfn_as3value_parseFloat;
+typedef struct pkgfn_as3value_parseInt pkgfn_as3value_parseInt;
+typedef struct pkgfn_as3value_trace pkgfn_as3value_trace;
 typedef struct pkgfn_decodeURI pkgfn_decodeURI;
 typedef struct pkgfn_encodeURI pkgfn_encodeURI;
 typedef struct pkgfn_escape pkgfn_escape;
@@ -850,6 +858,18 @@ extern const char Mouse_ImgDefaultCursor[];
 	int32_t wheel;
 #define ARGUMENTERROR_FIELDS \
 	ERROR_FIELDS
+#define PKGFN_AS3VALUE_GETTIMER_FIELDS \
+	AS3_OBJECT_FIELDS
+#define PKGFN_AS3VALUE_ISFINITE_FIELDS \
+	AS3_OBJECT_FIELDS
+#define PKGFN_AS3VALUE_ISNAN_FIELDS \
+	AS3_OBJECT_FIELDS
+#define PKGFN_AS3VALUE_PARSEFLOAT_FIELDS \
+	AS3_OBJECT_FIELDS
+#define PKGFN_AS3VALUE_PARSEINT_FIELDS \
+	AS3_OBJECT_FIELDS
+#define PKGFN_AS3VALUE_TRACE_FIELDS \
+	AS3_OBJECT_FIELDS
 #define DATE_FIELDS \
 	AS3_OBJECT_FIELDS \
 	struct As3Dict *_dyn; \
@@ -956,6 +976,7 @@ extern const char Mouse_ImgDefaultCursor[];
 	bool _cacheHasM; \
 	int32_t _cacheFrame; \
 	As3List *_ct; \
+	Any nativeProjection; \
 	HitBox *_hitBox; \
 	uint32_t _movedAt; \
 	uint32_t _insideAt; \
@@ -1119,6 +1140,8 @@ extern const char Mouse_ImgDefaultCursor[];
 	int32_t _sentTo; \
 	bool _sentPlays; \
 	int32_t _dueRound; \
+	bool _bornDue; \
+	bool _playDue; \
 	As3List *_sceneNames; \
 	Any _swfDrop; \
 	SwfStream *_swfStream; \
@@ -1435,6 +1458,8 @@ extern const char Mouse_ImgDefaultCursor[];
 	int32_t maxBackBufferHeight;
 #define CONTEXT3DBLENDFACTOR_FIELDS \
 	AS3_OBJECT_FIELDS
+#define CONTEXT3DBUFFERUSAGE_FIELDS \
+	AS3_OBJECT_FIELDS
 #define CONTEXT3DCOMPAREMODE_FIELDS \
 	AS3_OBJECT_FIELDS
 #define CONTEXT3DMIPFILTER_FIELDS \
@@ -1677,8 +1702,7 @@ extern const char Mouse_ImgDefaultCursor[];
 #define TRANSFORM_FIELDS \
 	AS3_OBJECT_FIELDS \
 	DisplayObject *_o; \
-	Matrix3D *_m3; \
-	PerspectiveProjection *_pp;
+	Matrix3D *_m3;
 #define VECTOR3D_FIELDS \
 	AS3_OBJECT_FIELDS \
 	Number x; \
@@ -1708,6 +1732,15 @@ extern const char Mouse_ImgDefaultCursor[];
 	bool _moving; \
 	int32_t _movedAt; \
 	As3List *_seen;
+#define ID3INFO_FIELDS \
+	AS3_OBJECT_FIELDS \
+	const char *album; \
+	const char *artist; \
+	const char *comment; \
+	const char *genre; \
+	const char *songName; \
+	const char *track; \
+	const char *year;
 #define SOUND_FIELDS \
 	EVENTDISPATCHER_FIELDS \
 	int32_t _id; \
@@ -1717,7 +1750,7 @@ extern const char Mouse_ImgDefaultCursor[];
 	const char *url; \
 	bool isBuffering; \
 	bool isURLInaccessible; \
-	Any id3;
+	ID3Info *id3;
 #define SOUNDCHANNEL_FIELDS \
 	EVENTDISPATCHER_FIELDS \
 	int32_t _voice; \
@@ -2981,6 +3014,66 @@ void ArgumentError_ctor(ArgumentError *self, const char *message, int32_t id);
 void ArgumentError_static_init(void);
 void ArgumentError_fields(ArgumentError *self);
 
+/* ---- as3value_getTimer.as ---- */
+struct pkgfn_as3value_getTimer {
+	PKGFN_AS3VALUE_GETTIMER_FIELDS
+};
+extern const As3Class pkgfn_as3value_getTimer_class;
+pkgfn_as3value_getTimer *pkgfn_as3value_getTimer_new(void);
+void pkgfn_as3value_getTimer_ctor(pkgfn_as3value_getTimer *self);
+int32_t pkgfn_as3value_getTimer_call(void);
+void pkgfn_as3value_getTimer_static_init(void);
+
+/* ---- as3value_isFinite.as ---- */
+struct pkgfn_as3value_isFinite {
+	PKGFN_AS3VALUE_ISFINITE_FIELDS
+};
+extern const As3Class pkgfn_as3value_isFinite_class;
+pkgfn_as3value_isFinite *pkgfn_as3value_isFinite_new(void);
+void pkgfn_as3value_isFinite_ctor(pkgfn_as3value_isFinite *self);
+bool pkgfn_as3value_isFinite_call(Number value);
+void pkgfn_as3value_isFinite_static_init(void);
+
+/* ---- as3value_isNaN.as ---- */
+struct pkgfn_as3value_isNaN {
+	PKGFN_AS3VALUE_ISNAN_FIELDS
+};
+extern const As3Class pkgfn_as3value_isNaN_class;
+pkgfn_as3value_isNaN *pkgfn_as3value_isNaN_new(void);
+void pkgfn_as3value_isNaN_ctor(pkgfn_as3value_isNaN *self);
+bool pkgfn_as3value_isNaN_call(Number value);
+void pkgfn_as3value_isNaN_static_init(void);
+
+/* ---- as3value_parseFloat.as ---- */
+struct pkgfn_as3value_parseFloat {
+	PKGFN_AS3VALUE_PARSEFLOAT_FIELDS
+};
+extern const As3Class pkgfn_as3value_parseFloat_class;
+pkgfn_as3value_parseFloat *pkgfn_as3value_parseFloat_new(void);
+void pkgfn_as3value_parseFloat_ctor(pkgfn_as3value_parseFloat *self);
+Number pkgfn_as3value_parseFloat_call(const char *value);
+void pkgfn_as3value_parseFloat_static_init(void);
+
+/* ---- as3value_parseInt.as ---- */
+struct pkgfn_as3value_parseInt {
+	PKGFN_AS3VALUE_PARSEINT_FIELDS
+};
+extern const As3Class pkgfn_as3value_parseInt_class;
+pkgfn_as3value_parseInt *pkgfn_as3value_parseInt_new(void);
+void pkgfn_as3value_parseInt_ctor(pkgfn_as3value_parseInt *self);
+Number pkgfn_as3value_parseInt_call(const char *value, uint32_t radix);
+void pkgfn_as3value_parseInt_static_init(void);
+
+/* ---- as3value_trace.as ---- */
+struct pkgfn_as3value_trace {
+	PKGFN_AS3VALUE_TRACE_FIELDS
+};
+extern const As3Class pkgfn_as3value_trace_class;
+pkgfn_as3value_trace *pkgfn_as3value_trace_new(void);
+void pkgfn_as3value_trace_ctor(pkgfn_as3value_trace *self);
+void pkgfn_as3value_trace_call(As3List *rest);
+void pkgfn_as3value_trace_static_init(void);
+
 /* ---- Date.as ---- */
 struct Date {
 	DATE_FIELDS
@@ -3509,15 +3602,19 @@ void DisplayObjectContainer_detachTimeline(DisplayObjectContainer *self, Display
 void DisplayObjectContainer_documentReady(DisplayObjectContainer *self, DisplayObject *doc);
 DisplayObject *DisplayObjectContainer_addChild(DisplayObjectContainer *self, DisplayObject *child);
 DisplayObject *DisplayObjectContainer_addChildAt(DisplayObjectContainer *self, DisplayObject *child, int32_t index_);
+DisplayObject *DisplayObjectContainer_nativePut(DisplayObjectContainer *self, DisplayObject *child, int32_t index_);
 void DisplayObjectContainer_broadcastTree(DisplayObject *o, const char *type);
 DisplayObject *DisplayObjectContainer_removeChild(DisplayObjectContainer *self, DisplayObject *child);
 DisplayObject *DisplayObjectContainer_removeChildAt(DisplayObjectContainer *self, int32_t index_);
+DisplayObject *DisplayObjectContainer_nativeTake(DisplayObjectContainer *self, int32_t index_);
 void DisplayObjectContainer_removeChildren(DisplayObjectContainer *self, int32_t beginIndex, int32_t endIndex);
 DisplayObject *DisplayObjectContainer_getChildAt(DisplayObjectContainer *self, int32_t index_);
 DisplayObject *DisplayObjectContainer_getChildByName(DisplayObjectContainer *self, const char *name);
 int32_t DisplayObjectContainer_getChildIndex(DisplayObjectContainer *self, DisplayObject *child);
+int32_t DisplayObjectContainer_nativeIndex(DisplayObjectContainer *self, DisplayObject *child);
 void DisplayObjectContainer_setChildIndex(DisplayObjectContainer *self, DisplayObject *child, int32_t index_);
 void DisplayObjectContainer_swapChildrenAt(DisplayObjectContainer *self, int32_t index1, int32_t index2);
+void DisplayObjectContainer_nativeSwap(DisplayObjectContainer *self, int32_t index1, int32_t index2);
 void DisplayObjectContainer_swapChildren(DisplayObjectContainer *self, DisplayObject *child1, DisplayObject *child2);
 bool DisplayObjectContainer_contains(DisplayObjectContainer *self, DisplayObject *child);
 As3List *DisplayObjectContainer_solidRect(DisplayObjectContainer *self);
@@ -3884,6 +3981,8 @@ void MovieClip_prevFrame(MovieClip *self);
 void MovieClip_gotoAndStop(MovieClip *self, Any frame, const char *scene);
 void MovieClip_gotoAndPlay(MovieClip *self, Any frame, const char *scene);
 void MovieClip_goTo(MovieClip *self, int32_t frame, bool plays);
+void MovieClip_dropDue(MovieClip *self);
+void MovieClip_runBorn(MovieClip *self);
 void MovieClip_advanceAll(void);
 void MovieClip_timelineLetsGo(DisplayObject *o);
 void MovieClip_lookAtGlobals(void);
@@ -4531,6 +4630,18 @@ void Context3DBlendFactor_ctor(Context3DBlendFactor *self);
 void Context3DBlendFactor_static_init(void);
 void Context3DBlendFactor_fields(Context3DBlendFactor *self);
 
+/* ---- flash/display3D/Context3DBufferUsage.as ---- */
+struct Context3DBufferUsage {
+	CONTEXT3DBUFFERUSAGE_FIELDS
+};
+extern const As3Class Context3DBufferUsage_class;
+extern const char *Context3DBufferUsage_DYNAMIC_DRAW;
+extern const char *Context3DBufferUsage_STATIC_DRAW;
+Context3DBufferUsage *Context3DBufferUsage_new(void);
+void Context3DBufferUsage_ctor(Context3DBufferUsage *self);
+void Context3DBufferUsage_static_init(void);
+void Context3DBufferUsage_fields(Context3DBufferUsage *self);
+
 /* ---- flash/display3D/Context3DCompareMode.as ---- */
 struct Context3DCompareMode {
 	CONTEXT3DCOMPAREMODE_FIELDS
@@ -4689,8 +4800,8 @@ struct IndexBuffer3D {
 	INDEXBUFFER3D_FIELDS
 };
 extern const As3Class IndexBuffer3D_class;
-IndexBuffer3D *IndexBuffer3D_new(int32_t numIndices);
-void IndexBuffer3D_ctor(IndexBuffer3D *self, int32_t numIndices);
+IndexBuffer3D *IndexBuffer3D_new(int32_t numIndices, const char *bufferUsage);
+void IndexBuffer3D_ctor(IndexBuffer3D *self, int32_t numIndices, const char *bufferUsage);
 void IndexBuffer3D_uploadFromVector(IndexBuffer3D *self, As3List *source, int32_t startOffset, int32_t count);
 void IndexBuffer3D_uploadFromByteArray(IndexBuffer3D *self, As3Bytes *source, uint32_t byteArrayOffset, int32_t startOffset, int32_t count);
 void IndexBuffer3D_dispose(IndexBuffer3D *self);
@@ -4788,8 +4899,8 @@ struct VertexBuffer3D {
 	VERTEXBUFFER3D_FIELDS
 };
 extern const As3Class VertexBuffer3D_class;
-VertexBuffer3D *VertexBuffer3D_new(int32_t numVertices, int32_t data32PerVertex);
-void VertexBuffer3D_ctor(VertexBuffer3D *self, int32_t numVertices, int32_t data32PerVertex);
+VertexBuffer3D *VertexBuffer3D_new(int32_t numVertices, int32_t data32PerVertex, const char *bufferUsage);
+void VertexBuffer3D_ctor(VertexBuffer3D *self, int32_t numVertices, int32_t data32PerVertex, const char *bufferUsage);
 void VertexBuffer3D_uploadFromVector(VertexBuffer3D *self, As3List *source, int32_t startVertex, int32_t numVertices);
 void VertexBuffer3D_uploadFromByteArray(VertexBuffer3D *self, As3Bytes *source, uint32_t byteArrayOffset, int32_t startVertex, int32_t numVertices);
 void VertexBuffer3D_dispose(VertexBuffer3D *self);
@@ -5556,6 +5667,16 @@ void Camera_copyToVector(Camera *self, Rectangle *rect, As3List *destination);
 void Camera_static_init(void);
 void Camera_fields(Camera *self);
 extern bool Camera_inited;
+
+/* ---- flash/media/ID3Info.as ---- */
+struct ID3Info {
+	ID3INFO_FIELDS
+};
+extern const As3Class ID3Info_class;
+ID3Info *ID3Info_new(void);
+void ID3Info_ctor(ID3Info *self);
+void ID3Info_static_init(void);
+void ID3Info_fields(ID3Info *self);
 
 /* ---- flash/media/Sound.as ---- */
 struct Sound {

@@ -359,6 +359,25 @@ Any as3_undefined_name_in(Any self, const char *name)
 	return dyn_has(self, any_str(name)) ? dyn_get(self, name) : as3_undefined_name(name);
 }
 
+Any as3_write_only(const char *name)
+{
+	as3_throw(as3_make_error("ReferenceError", AS3_CAT("Error #1077: Illegal read of write-only property ", name, "."), 1077));
+	return ANY_UNDEF;
+}
+
+Any as3_not_constructor(const char *name)
+{
+	as3_throw(as3_make_error("TypeError", AS3_CAT("Error #1064: Cannot call method ", name, " as constructor."), 1064));
+	return ANY_UNDEF;
+}
+
+Any as3_no_static(const char *name, int error)
+{
+	const char *what = error == 1056 ? "Error #1056: Cannot create property " : "Error #1069: Property not found: ";
+	as3_throw(as3_make_error("ReferenceError", AS3_CAT(what, name, "."), error));
+	return ANY_UNDEF;
+}
+
 void as3_null_error(void)
 {
 	as3_throw(as3_make_error("TypeError", "Error #1009: Cannot access a property or method of a null object reference.", 1009));
@@ -815,6 +834,11 @@ Number as3_str_num(const char *s)
 	}
 	while (*end == ' ' || *end == '\t' || *end == '\n' || *end == '\r')
 		end++;
+	/* the number of a String ends at a U+0000 (C0 80 here, as3_fromCharCode): Arachnophilia's score, deciphered in
+	   blocks of four, is its digits and U+0000s, and Flash shows it (T_NumberNulTail) */
+	if ((unsigned char)end[0] == 0xC0 && (unsigned char)end[1] == 0x80) {
+		return v;
+	}
 	return *end ? NAN : v;
 }
 
@@ -8315,6 +8339,19 @@ static bool list_index_text(const char *s, Number n)
 	return !isnan(n) && list_index_number(n) && as3_streq(any_to_str(any_num(n)), s);
 }
 
+/* the member a key names: of a QName its localName (the namespaces of members are flattened), as a Flex list of
+   pop-ups reads owner[new QName(mx_internal, "noTopMostIndex")]. XML keeps the whole name (T_QNameKey) */
+static const char *key_name(Any object, Any key)
+{
+	if (key.tag == ANY_T_OBJ && key.u.p != NULL && object.tag == ANY_T_OBJ && ((As3Object *)object.u.p)->klass != &As3Xml_class) {
+		const As3Class *q = as3_class_named("QName");
+		if (q != NULL && ((As3Object *)key.u.p)->klass == q) {
+			return any_to_str(dyn_get(key, "localName"));
+		}
+	}
+	return any_to_str(key);
+}
+
 Any dyn_index_in(const As3Class *scope, Any object, Any key)
 {
 	if (object.tag == ANY_T_OBJ) {
@@ -8337,7 +8374,7 @@ Any dyn_index_in(const As3Class *scope, Any object, Any key)
 	if (object.tag == ANY_T_STR && key.tag == ANY_T_NUM) {
 		return any_str(as3_str_charAt(object.u.s, AS3_INT(key.u.n)));
 	}
-	const char *name = any_to_str(key);
+	const char *name = key_name(object, key);
 	return dyn_get_in(scope, object, name ? name : "null");
 }
 
@@ -8408,7 +8445,7 @@ Any dyn_index_set_in(const As3Class *scope, Any object, Any key, Any value)
 			return value;
 		}
 	}
-	const char *name = any_to_str(key);
+	const char *name = key_name(object, key);
 	return dyn_set_in(scope, object, name ? name : "null", value);
 }
 

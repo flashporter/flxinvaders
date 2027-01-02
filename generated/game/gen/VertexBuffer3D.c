@@ -11,21 +11,22 @@ const As3Class VertexBuffer3D_class = {
 	.qualified = "flash.display3D::VertexBuffer3D",
 };
 
-VertexBuffer3D *VertexBuffer3D_new(int32_t numVertices, int32_t data32PerVertex)
+VertexBuffer3D *VertexBuffer3D_new(int32_t numVertices, int32_t data32PerVertex, const char *bufferUsage)
 {
 	VertexBuffer3D *self = as3_alloc_class_obj(sizeof *self);
 	self->klass = &VertexBuffer3D_class;
 	VertexBuffer3D_fields((VertexBuffer3D *)self);
-	VertexBuffer3D_ctor(self, numVertices, data32PerVertex);
+	VertexBuffer3D_ctor(self, numVertices, data32PerVertex, bufferUsage);
 	return self;
 }
 
-void VertexBuffer3D_ctor(VertexBuffer3D *self, int32_t numVertices, int32_t data32PerVertex)
+void VertexBuffer3D_ctor(VertexBuffer3D *self, int32_t numVertices, int32_t data32PerVertex, const char *bufferUsage)
 {
 	self->numVertices = numVertices;
 	self->data32PerVertex = data32PerVertex;
 	AS3_STORE_FIELD(As3Bytes *, self, self->data, As3Bytes_new());
 	As3Bytes_set_length(self->data, AS3_UINT((((Number)numVertices * data32PerVertex) * 4)));
+	Stage3DRender_bufferMade(self->data, as3_streq(bufferUsage, Context3DBufferUsage_DYNAMIC_DRAW));
 }
 
 void VertexBuffer3D_uploadFromVector(VertexBuffer3D *self, As3List *source, int32_t startVertex, int32_t numVertices)
